@@ -1,0 +1,119 @@
+import * as THREE from 'three';
+
+export interface LodLevel {
+  geometry: THREE.BufferGeometry;
+  material: THREE.Material | THREE.Material[];
+  /** Used up to this many metres from the camera. */
+  until: number;
+  castShadow?: boolean;
+}
+
+/** What the fields need to know about the camera to choose their detail. */
+export interface Viewpoint {
+  x: number;
+  y: number;
+  z: number;
+  /** Direction the camera looks in. */
+  dx: number;
+  dy: number;
+  dz: number;
+  /** Cosine of the widest angle from that direction that can still be on screen. */
+  cosView: number;
+  /** 1 for full detail; lower swaps to simpler models sooner. */
+  quality: number;
+}
+
+/** Things this close are always drawn, so what stands beside the camera still throws a shadow. */
+const ALWAYS = 9;
+
+/**
+ * Thousands of copies of one thing, each drawn with the version that suits its distance. Copies
+ * outside the view are skipped.
+ */
+export class LodField {
+  readonly group = new THREE.Group();
+  readonly count: number;
+  private readonly meshes: THREE.InstancedMesh[];
+  private readonly matrices: Float32Array;
+  private readonly colors: Float32Array | null;
+
+  constructor(
+    private readonly levels: LodLevel[],
+    matrices: THREE.Matrix4[],
+    colors?: THREE.Color[],
+  ) {
+    this.count = matrices.length;
+    this.matrices = new Float32Array(this.count * 16);
+    matrices.forEach((m, i) => m.toArray(this.matrices, i * 16));
+    this.colors = colors ? new Float32Array(this.count * 3) : null;
+    colors?.forEach((c, i) => c.toArray(this.colors!, i * 3));
+
+    this.meshes = levels.map((level) => {
+      const mesh = new THREE.InstancedMesh(level.geometry, level.material, Math.max(1, this.count));
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      if (this.colors) {
+        const size = Math.max(1, this.count) * 3;
+        mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(size), 3);
+        mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+      }
+      mesh.count = 0;
+      mesh.castShadow = level.castShadow ?? true;
+      mesh.receiveShadow = true;
+      // Copies are already picked by view below.
+      mesh.frustumCulled = false;
+      mesh.matrixAutoUpdate = false;
+      this.group.add(mesh);
+      return mesh;
+    });
+  }
+
+  setMatrix(index: number, matrix: THREE.Matrix4): void {
+    matrix.toArray(this.matrices, index * 16);
+  }
+
+  update(view: Viewpoint): void {
+    const { matrices, colors, meshes, levels } = this;
+    const { x, y, z, dx, dy, dz, cosView, quality } = view;
+    const limits = levels.map((l) => (l.until * quality) ** 2);
+    const last = limits.length - 1;
+    const counts = new Array<number>(levels.length).fill(0);
+
+    for (let i = 0; i < this.count; i++) {
+      const o = i * 16;
+      const px = matrices[o + 12] - x;
+      const py = matrices[o + 13] - y;
+      const pz = matrices[o + 14] - z;
+      const d2 = px * px + py * py + pz * pz;
+      if (d2 > limits[last]) continue;
+      if (d2 > ALWAYS * ALWAYS && px * dx + py * dy + pz * dz < cosView * Math.sqrt(d2)) continue;
+      let level = 0;
+      while (d2 > limits[level]) level++;
+      const mesh = meshes[level];
+      const n = counts[level]++;
+      const target = mesh.instanceMatrix.array as Float32Array;
+      for (let k = 0; k < 16; k++) target[n * 16 + k] = matrices[o + k];
+      if (colors) {
+        const c = mesh.instanceColor!.array as Float32Array;
+        c[n * 3] = colors[i * 3];
+        c[n * 3 + 1] = colors[i * 3 + 1];
+        c[n * 3 + 2] = colors[i * 3 + 2];
+      }
+    }
+
+    meshes.forEach((mesh, l) => {
+      const n = counts[l];
+      mesh.count = n;
+      mesh.visible = n > 0;
+      if (!n) return;
+      // Only the part in use goes to the graphics card.
+      mesh.instanceMatrix.clearUpdateRanges();
+      mesh.instanceMatrix.addUpdateRange(0, n * 16);
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) {
+        mesh.instanceColor.clearUpdateRanges();
+        mesh.instanceColor.addUpdateRange(0, n * 3);
+        mesh.instanceColor.needsUpdate = true;
+      }
+    });
+  }
+}

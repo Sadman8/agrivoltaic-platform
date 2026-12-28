@@ -1,0 +1,203 @@
+import type { DailyLight } from '../geo/shadeModel';
+import type {
+  CropTint,
+  CropZone,
+  SelectedEntity,
+  SiteLayout,
+  Status,
+  TelemetryFrame,
+} from '../types/platform';
+
+/**
+ * Everything the 2D map and the 3D scene must agree on: colours, scales and what part of the
+ * field is in view. Both views import from here so they can never drift apart.
+ */
+
+export const COLORS = {
+  panel: '#23407c',
+  panelEdge: '#8fa9dc',
+  select: '#f0a818',
+  soil: '#7a5a3f',
+  road: '#c9bfa9',
+  boundary: '#17233d',
+};
+
+export const STATUS_COLORS: Record<Status, string> = {
+  nominal: '#3f9b46',
+  warning: '#e59a12',
+  offline: '#c2402d',
+};
+
+type Rgb = [number, number, number];
+
+function toRgb(hex: string): Rgb {
+  const n = parseInt(hex.slice(1), 16);
+  return [n >> 16, (n >> 8) & 255, n & 255];
+}
+
+function toHex(c: Rgb): string {
+  return `#${c.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
+}
+
+function sampleRgb(stops: readonly (readonly [number, string])[], value: number): Rgb {
+  if (value <= stops[0][0]) return toRgb(stops[0][1]);
+  for (let i = 1; i < stops.length; i++) {
+    const [hi, hiColor] = stops[i];
+    const [lo, loColor] = stops[i - 1];
+    if (value <= hi) {
+      const t = (value - lo) / (hi - lo);
+      const a = toRgb(loColor);
+      const b = toRgb(hiColor);
+      return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+    }
+  }
+  return toRgb(stops[stops.length - 1][1]);
+}
+
+export interface Scale {
+  title: string;
+  low: string;
+  high: string;
+  stops: readonly (readonly [number, string])[];
+}
+
+export const MOISTURE_SCALE: Scale = {
+  title: 'Soil moisture',
+  low: '18%',
+  high: '34%',
+  stops: [
+    [18, '#d3a25f'],
+    [24, '#c9c78a'],
+    [29, '#5fa79c'],
+    [34, '#1f5f7a'],
+  ],
+};
+
+export const NDVI_SCALE: Scale = {
+  title: 'Plant health (NDVI)',
+  low: '0.5',
+  high: '0.85',
+  stops: [
+    [0.5, '#c9a545'],
+    [0.65, '#9db44a'],
+    [0.75, '#5a9440'],
+    [0.85, '#20602f'],
+  ],
+};
+
+export const LIGHT_SCALE: Scale = {
+  title: 'Light reaching the ground today',
+  low: '20%',
+  high: '100%',
+  stops: [
+    [0.2, '#2c2a5e'],
+    [0.45, '#7d4a86'],
+    [0.65, '#d6716b'],
+    [0.85, '#f3b45a'],
+    [1, '#fbe89a'],
+  ],
+};
+
+export function scaleGradient(scale: Scale): string {
+  const lo = scale.stops[0][0];
+  const span = scale.stops[scale.stops.length - 1][0] - lo;
+  const parts = scale.stops.map(([v, c]) => `${c} ${Math.round(((v - lo) / span) * 100)}%`);
+  return `linear-gradient(to right, ${parts.join(', ')})`;
+}
+
+export function zoneColor(zone: CropZone, tint: CropTint, frame: TelemetryFrame | null): string {
+  if (tint === 'ndvi') return toHex(sampleRgb(NDVI_SCALE.stops, zone.ndvi));
+  if (tint === 'moisture' && frame) {
+    return toHex(sampleRgb(MOISTURE_SCALE.stops, frame.zones[zone.id].moisturePct));
+  }
+  return zone.color;
+}
+
+/** Paints the day's light grid once; the map and the 3D ground both use this picture. */
+export function paintDailyLight(light: DailyLight): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = light.nx;
+  canvas.height = light.nz;
+  const ctx = canvas.getContext('2d')!;
+  const image = ctx.createImageData(light.nx, light.nz);
+  for (let i = 0; i < light.share.length; i++) {
+    const [r, g, b] = sampleRgb(LIGHT_SCALE.stops, light.share[i]);
+    image.data[i * 4] = r;
+    image.data[i * 4 + 1] = g;
+    image.data[i * 4 + 2] = b;
+    image.data[i * 4 + 3] = 255;
+  }
+  ctx.putImageData(image, 0, 0);
+  return canvas;
+}
+
+export interface SkyColors {
+  zenith: string;
+  horizon: string;
+}
+
+const ZENITH: [number, string][] = [
+  [-14, '#0d1630'],
+  [-4, '#26386a'],
+  [4, '#5479ad'],
+  [14, '#5b93c9'],
+  [35, '#3f7fc0'],
+];
+const HORIZON: [number, string][] = [
+  [-14, '#18233f'],
+  [-6, '#4a4568'],
+  [0, '#d98b62'],
+  [6, '#efc494'],
+  [16, '#dfe3dc'],
+  [35, '#cfe1ec'],
+];
+
+/** Sky colours by sun height; used for the 3D sky and for the day ribbon. */
+export function skyColorsAt(altitudeDeg: number): SkyColors {
+  return {
+    zenith: toHex(sampleRgb(ZENITH, altitudeDeg)),
+    horizon: toHex(sampleRgb(HORIZON, altitudeDeg)),
+  };
+}
+
+/** The part of the field on screen, in a form both cameras understand. */
+export interface FieldView {
+  x: number;
+  z: number;
+  /** Metres of ground from the top to the bottom of the view. */
+  span: number;
+  /** Compass direction at the top of the view, in degrees. */
+  bearing: number;
+}
+
+/** Where an item is and how much ground to show around it, for "zoom to" in either view. */
+export function locateEntity(
+  layout: SiteLayout,
+  { type, id }: SelectedEntity,
+): { x: number; y: number; z: number; span: number } | null {
+  if (type === 'panel') {
+    const row = layout.rows.find((r) => r.id === id);
+    return row ? { ...row.center, y: 2, span: 27 } : null;
+  }
+  if (type === 'crop_zone') {
+    const b = layout.zones.find((z) => z.id === id)?.bounds;
+    return b
+      ? { x: (b.minX + b.maxX) / 2, y: 0, z: (b.minZ + b.maxZ) / 2, span: 34 }
+      : null;
+  }
+  const sensor = layout.sensors.find((s) => s.id === id);
+  if (!sensor) return null;
+  const tall = sensor.kind === 'weather';
+  return { ...sensor.position, y: tall ? 2.6 : 1, span: tall ? 7 : 3.4 };
+}
+
+/** What to show when a field is opened: nearly all of it. */
+export function openingView(layout: SiteLayout): FieldView {
+  const { minX, maxX } = layout.site.boundary;
+  return { x: (minX + maxX) / 2 - 6, z: 10, span: Math.max(70, (maxX - minX) * 0.5), bearing: 0 };
+}
+
+/** The view on screen now, so the map and the 3D field pick up where the other left off. */
+export const viewLink: { current: FieldView } = {
+  current: { x: 0, z: 10, span: 83, bearing: 0 },
+};

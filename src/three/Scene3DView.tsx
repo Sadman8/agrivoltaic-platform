@@ -1,0 +1,86 @@
+import { useEffect, useRef, useState } from 'react';
+import { usePlatformStore } from '../store/usePlatformStore';
+import { loadAssets } from './assets';
+import { SceneManager } from './SceneManager';
+
+/** The only place where React and the 3D scene meet. Remounted for each field. */
+export function Scene3DView() {
+  const host = useRef<HTMLDivElement>(null);
+  const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
+
+  useEffect(() => {
+    const store = usePlatformStore;
+    let scene: SceneManager | null = null;
+    let unsubscribe = () => {};
+    let cancelled = false;
+
+    const start = async () => {
+      const assets = await loadAssets();
+      if (cancelled) return;
+      scene = new SceneManager(host.current!, store.getState().layout, assets, (hit) => {
+        if (hit) store.getState().selectEntity(hit.type, hit.id);
+        else store.getState().clearSelection();
+      });
+      const view = scene;
+
+      const s = store.getState();
+      view.setLayers(s.layers);
+      view.setTime(s.activeDateTime);
+      view.setCropTint(s.cropTint);
+      view.setSelection(s.selectedEntity);
+      if (s.telemetry) view.setTelemetry(s.telemetry);
+
+      unsubscribe = store.subscribe((now, before) => {
+        // A different field gets a new scene; this one is about to go.
+        if (now.layout !== s.layout) return;
+        if (now.activeDateTime !== before.activeDateTime) view.setTime(now.activeDateTime);
+        if (now.layers !== before.layers) view.setLayers(now.layers);
+        if (now.cropTint !== before.cropTint) view.setCropTint(now.cropTint);
+        if (now.telemetry && now.telemetry !== before.telemetry) view.setTelemetry(now.telemetry);
+        if (now.selectedEntity !== before.selectedEntity) view.setSelection(now.selectedEntity);
+        if (now.focusRequest !== before.focusRequest) view.focusOn(now.selectedEntity);
+        if (now.viewMode !== before.viewMode) {
+          view.setActive(now.viewMode === '3d');
+          if (now.viewMode === '3d') view.enterFromMap();
+        }
+      });
+
+      await view.prepare();
+      if (cancelled) return;
+      view.setActive(store.getState().viewMode === '3d');
+      setState('ready');
+    };
+
+    start().catch((error: unknown) => {
+      if (cancelled) return;
+      console.error('3D view could not start', error);
+      setState('failed');
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+      scene?.dispose();
+    };
+  }, []);
+
+  return (
+    <div
+      ref={host}
+      className="relative h-full w-full overflow-hidden bg-[#cfe1ec]"
+      aria-label="3D view of the field"
+      aria-busy={state === 'loading'}
+    >
+      {state !== 'ready' && (
+        <p
+          role="status"
+          className="absolute inset-0 z-10 grid place-items-center bg-[#cfe1ec] p-8 text-center text-ink"
+        >
+          {state === 'loading'
+            ? 'Loading the field'
+            : 'The 3D view could not start. Reload the page, turn on hardware acceleration in your browser settings, or use the 2D map.'}
+        </p>
+      )}
+    </div>
+  );
+}

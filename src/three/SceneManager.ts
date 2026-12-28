@@ -1,0 +1,319 @@
+import * as THREE from 'three';
+import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
+import { clearness } from '../data/weather';
+import { dailyLight, trackerAngle } from '../geo/shadeModel';
+import { siteClock, sunAt } from '../geo/sunPosition';
+import { locateEntity, viewLink, zoneColor } from '../maps/layerSync';
+import type {
+  CropTint,
+  LayerVisibility,
+  SelectedEntity,
+  SiteLayout,
+  TelemetryFrame,
+} from '../types/platform';
+import type { SceneAssets } from './assets';
+import { CropZoneBuilder } from './builders/CropZoneBuilder';
+import { SensorNodeBuilder } from './builders/SensorNodeBuilder';
+import { SolarArrayBuilder } from './builders/SolarArrayBuilder';
+import { heightAt, TerrainBuilder } from './builders/TerrainBuilder';
+import { YardBuilder } from './builders/YardBuilder';
+import { CameraRig } from './CameraRig';
+import { LightingRig } from './LightingRig';
+import type { Viewpoint } from './LodField';
+import { MaterialSet } from './materials';
+import { PerformanceMonitor } from './PerformanceMonitor';
+import { RaycastController, type Hit } from './RaycastController';
+
+const OPENING_BEARING = 332;
+const OPENING_ELEVATION = 17;
+
+/**
+ * Owns the renderer, the scene and the frame loop. React only creates it, forwards state to it
+ * and disposes it. Frames are drawn only when something changed, which keeps laptops cool.
+ */
+export class SceneManager {
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly labels = new CSS2DRenderer();
+  private readonly scene = new THREE.Scene();
+  private readonly camera: CameraRig;
+  private readonly lighting: LightingRig;
+  private readonly materials: MaterialSet;
+  private readonly terrain: TerrainBuilder;
+  private readonly yard: YardBuilder;
+  private readonly solar: SolarArrayBuilder;
+  private readonly crops: CropZoneBuilder;
+  private readonly sensors: SensorNodeBuilder;
+  private readonly picker: RaycastController;
+  private readonly monitor: PerformanceMonitor;
+  private readonly resizer: ResizeObserver;
+  private readonly lookDirection = new THREE.Vector3();
+
+  private frameId = 0;
+  private dirty = true;
+  private active = false;
+  private lightDate = '';
+  private iso = '';
+  private layers: LayerVisibility | null = null;
+  private tint: CropTint = 'natural';
+  private frame: TelemetryFrame | null = null;
+
+  constructor(
+    private readonly container: HTMLElement,
+    private readonly layout: SiteLayout,
+    private readonly assets: SceneAssets,
+    onPick: (hit: Hit | null) => void,
+  ) {
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.domElement.className = 'scene-canvas';
+    this.labels.domElement.className = 'scene-labels';
+    container.append(this.renderer.domElement, this.labels.domElement);
+    this.monitor = new PerformanceMonitor(this.renderer);
+
+    const anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    // Two shadow pictures sit side by side: a sharp one nearby and a wide one behind it.
+    const shadowSize = Math.min(3072, Math.floor(this.renderer.capabilities.maxTextureSize / 2));
+    this.materials = new MaterialSet(assets, anisotropy);
+    this.lighting = new LightingRig(this.renderer, this.scene, shadowSize);
+    this.terrain = new TerrainBuilder(layout, assets, this.materials, anisotropy);
+    this.yard = new YardBuilder(layout, assets, this.materials);
+    this.solar = new SolarArrayBuilder(layout, assets, this.materials);
+    this.crops = new CropZoneBuilder(layout, assets, this.materials);
+    this.sensors = new SensorNodeBuilder(layout, assets, this.materials);
+    this.scene.add(
+      this.lighting.group,
+      this.terrain.group,
+      this.yard.group,
+      this.crops.group,
+      this.solar.group,
+      this.sensors.group,
+    );
+
+    this.camera = new CameraRig(
+      this.renderer.domElement,
+      heightAt,
+      (view) => {
+        viewLink.current = view;
+      },
+      () => this.invalidate(),
+    );
+    this.camera.matchView({ ...viewLink.current, bearing: OPENING_BEARING }, OPENING_ELEVATION);
+    viewLink.current = this.camera.view();
+
+    this.picker = new RaycastController(
+      this.renderer.domElement,
+      this.camera.camera,
+      () => this.pickTargets(),
+      (hit) => this.identify(hit),
+      (hit) => this.describe(hit),
+      onPick,
+    );
+
+    this.resizer = new ResizeObserver(() => this.resize());
+    this.resizer.observe(container);
+    this.resize();
+  }
+
+  /** Gets every material ready first, so the field appears in one go instead of in pieces. */
+  async prepare(): Promise<void> {
+    this.chooseDetail();
+    await this.renderer.compileAsync(this.scene, this.camera.camera);
+  }
+
+  /** Pauses all drawing while the 3D view is off screen. */
+  setActive(active: boolean): void {
+    if (active === this.active) return;
+    this.active = active;
+    cancelAnimationFrame(this.frameId);
+    if (active) {
+      this.invalidate();
+      this.frameId = requestAnimationFrame(this.tick);
+    }
+  }
+
+  setTime(iso: string): void {
+    this.iso = iso;
+    const { site, tracker } = this.layout;
+    const sun = sunAt(iso, site.origin);
+    const { date, minutes } = siteClock(iso, site.timeZone);
+    this.lighting.setSun(sun, 1 - clearness(date, minutes), minutes);
+    this.materials.setLamps(this.lighting.lampLevel);
+    this.solar.setTilt(trackerAngle(sun, tracker));
+    this.refreshHeatmap();
+    this.invalidate();
+  }
+
+  setLayers(layers: LayerVisibility): void {
+    this.layers = layers;
+    this.solar.group.visible = layers.solarPanels;
+    this.crops.group.visible = layers.cropZones;
+    this.crops.setPlantsVisible(!layers.shadeHeatmap);
+    this.sensors.setVisible(layers.sensors);
+    this.terrain.setHeatmapVisible(layers.shadeHeatmap);
+    this.refreshHeatmap();
+    this.invalidate();
+  }
+
+  setCropTint(tint: CropTint): void {
+    this.tint = tint;
+    this.recolorCrops();
+  }
+
+  setTelemetry(frame: TelemetryFrame): void {
+    this.frame = frame;
+    if (this.sensors.update(frame)) this.invalidate();
+    this.recolorCrops();
+  }
+
+  setSelection(selected: SelectedEntity): void {
+    this.solar.setSelected(selected.type === 'panel' ? selected.id : null);
+    this.crops.setSelected(selected.type === 'crop_zone' ? selected.id : null);
+    this.sensors.setSelected(selected.type === 'sensor' ? selected.id : null);
+    this.invalidate();
+  }
+
+  focusOn(selected: SelectedEntity): void {
+    const spot = locateEntity(this.layout, selected);
+    if (!spot) return;
+    const { bearing } = this.camera.view();
+    this.camera.flyTo(spot, this.camera.distanceFor(spot.span), bearing, 20);
+  }
+
+  /** Tips the camera over from the map's top-down view into the 3D view. */
+  enterFromMap(): void {
+    this.camera.matchView(viewLink.current, 89);
+    const { x, z, span, bearing } = viewLink.current;
+    this.camera.flyTo({ x, y: 0, z }, this.camera.distanceFor(span), bearing, 32, 1400);
+  }
+
+  dispose(): void {
+    this.active = false;
+    cancelAnimationFrame(this.frameId);
+    this.resizer.disconnect();
+    this.picker.dispose();
+    this.camera.dispose();
+    this.lighting.dispose();
+    this.scene.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      o.geometry.dispose();
+      const materials: THREE.Material[] = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of materials) {
+        if (m instanceof THREE.MeshStandardMaterial || m instanceof THREE.MeshBasicMaterial) {
+          m.map?.dispose();
+        }
+        m.dispose();
+      }
+      if (o instanceof THREE.InstancedMesh) o.dispose();
+    });
+    this.materials.dispose();
+    for (const texture of Object.values(this.assets.textures)) texture.dispose();
+    this.renderer.dispose();
+    // Browsers allow only a few 3D canvases at once, so hand this one back straight away.
+    this.renderer.forceContextLoss();
+    this.renderer.domElement.remove();
+    this.labels.domElement.remove();
+  }
+
+  private readonly tick = (now: number): void => {
+    if (!this.active) return;
+    this.frameId = requestAnimationFrame(this.tick);
+    this.camera.update(now);
+    this.picker.update();
+    if (!this.dirty) return;
+    this.dirty = false;
+    this.draw();
+    if (this.monitor.sample(now)) {
+      this.lighting.setShadowSize(this.monitor.quality > 0.7 ? 2048 : 1536);
+      this.resize();
+    }
+  };
+
+  private draw(): void {
+    this.chooseDetail();
+    this.lighting.setShadowReach(this.camera.distance());
+    this.renderer.render(this.scene, this.camera.camera);
+    this.labels.render(this.scene, this.camera.camera);
+  }
+
+  /** Picks close-up or simple models for everything, from where the camera stands now. */
+  private chooseDetail(): void {
+    const { camera } = this.camera;
+    camera.updateMatrixWorld();
+    camera.getWorldDirection(this.lookDirection);
+    const tall = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    const halfAngle = Math.atan(tall * Math.hypot(1, camera.aspect));
+    const view: Viewpoint = {
+      x: camera.position.x,
+      y: camera.position.y,
+      z: camera.position.z,
+      dx: this.lookDirection.x,
+      dy: this.lookDirection.y,
+      dz: this.lookDirection.z,
+      cosView: Math.cos(Math.min(Math.PI, halfAngle + 0.16)),
+      quality: this.monitor.quality,
+    };
+    this.terrain.update(view);
+    this.yard.update(view);
+    this.solar.update(view);
+    this.crops.update(view);
+  }
+
+  private invalidate(): void {
+    this.dirty = true;
+  }
+
+  private resize(): void {
+    const { clientWidth: w, clientHeight: h } = this.container;
+    if (!w || !h) return;
+    this.renderer.setSize(w, h);
+    this.labels.setSize(w, h);
+    this.camera.resize(w / h);
+    this.invalidate();
+  }
+
+  private refreshHeatmap(): void {
+    if (!this.layers?.shadeHeatmap || !this.iso) return;
+    const { date } = siteClock(this.iso, this.layout.site.timeZone);
+    if (date === this.lightDate) return;
+    this.lightDate = date;
+    this.terrain.setDailyLight(dailyLight(date, this.layout));
+  }
+
+  private recolorCrops(): void {
+    if (this.crops.setColors((zone) => zoneColor(zone, this.tint, this.frame))) this.invalidate();
+  }
+
+  private pickTargets(): THREE.Object3D[] {
+    const list: THREE.Object3D[] = [];
+    if (this.layers?.sensors) list.push(...this.sensors.targets);
+    if (this.layers?.solarPanels) list.push(this.solar.pickTarget);
+    if (this.layers?.cropZones) list.push(...this.crops.pickTargets);
+    return list;
+  }
+
+  private identify(hit: THREE.Intersection): Hit | null {
+    const { sensorId, zoneId } = hit.object.userData;
+    if (sensorId) return { type: 'sensor', id: sensorId };
+    if (zoneId) return { type: 'crop_zone', id: zoneId };
+    if (hit.instanceId === undefined) return null;
+    return { type: 'panel', id: this.solar.rowIdForInstance(hit.instanceId) };
+  }
+
+  private describe({ type, id }: Hit): string {
+    const { rows, zones, sensors } = this.layout;
+    if (type === 'panel') {
+      const kw = this.frame?.rowKw[id];
+      const name = rows.find((r) => r.id === id)!.name;
+      return kw === undefined ? name : `${name}, ${kw.toFixed(1)} kW`;
+    }
+    if (type === 'crop_zone') return zones.find((z) => z.id === id)!.name;
+    return sensors.find((s) => s.id === id)!.name;
+  }
+}
