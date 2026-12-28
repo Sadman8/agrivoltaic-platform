@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { readFields, readOpenField, writeFields, writeOpenField } from '../data/savedFields';
+import { bestPlanting } from '../data/growthModel';
 import { DEMO_ID, layoutFor } from '../data/siteApi';
 import { frameAt } from '../data/telemetrySocket';
 import { siteClock, siteTimeToIso } from '../geo/sunPosition';
@@ -27,6 +28,8 @@ export interface PlatformState {
   viewMode: ViewMode;
   /** ISO-8601 moment that drives the sun, the shadows and every reading. */
   activeDateTime: string;
+  /** What the time control moves through: the hours of a day or the days of a year. */
+  timeline: 'day' | 'season';
   playing: boolean;
   selectedEntity: SelectedEntity;
   layers: LayerVisibility;
@@ -37,7 +40,10 @@ export interface PlatformState {
 
   setViewMode: (mode: ViewMode) => void;
   setActiveDateTime: (iso: string) => void;
+  setTimeline: (timeline: 'day' | 'season') => void;
   setPlaying: (playing: boolean) => void;
+  /** Moves the planting day of a crop, given as "05-01". Empty text means the best day here. */
+  setPlantingDay: (planting: number, monthDay: string) => void;
   selectEntity: (type: EntityType, id: string) => void;
   clearSelection: () => void;
   toggleLayer: (layer: keyof LayerVisibility) => void;
@@ -82,6 +88,7 @@ export const usePlatformStore = create<PlatformState>((set) => ({
   viewMode: '3d',
   // Opens on a midsummer morning, when the shade pattern is easiest to read.
   activeDateTime: siteTimeToIso('2026-06-21', 10 * 60, firstLayout.site.timeZone),
+  timeline: 'day',
   playing: false,
   selectedEntity: NOTHING,
   layers: {
@@ -97,7 +104,34 @@ export const usePlatformStore = create<PlatformState>((set) => ({
 
   setViewMode: (viewMode) => set({ viewMode }),
   setActiveDateTime: (activeDateTime) => set({ activeDateTime }),
+  setTimeline: (timeline) => set({ timeline, playing: false }),
   setPlaying: (playing) => set({ playing }),
+  setPlantingDay: (planting, monthDay) =>
+    set((s) => {
+      const spec = s.fields.find((f) => f.id === s.layout.site.id);
+      if (spec) {
+        const plantingDays = spec.crops.map((_, i) =>
+          i === planting ? monthDay : (spec.plantingDays?.[i] ?? ''),
+        );
+        const fields = s.fields.map((f) => (f === spec ? { ...spec, plantingDays } : f));
+        const layout = layoutFor(spec.id, fields);
+        return {
+          fields,
+          layout,
+          fieldsNotSaved: !writeFields(fields),
+          telemetry: frameAt(s.activeDateTime, layout),
+        };
+      }
+      // The demo field is built in, so its new planting day lasts until another field is opened.
+      const place = { origin: s.layout.site.origin, tracker: s.layout.tracker };
+      const zones = s.layout.zones.map((z) =>
+        z.planting === planting
+          ? { ...z, planted: monthDay || bestPlanting(z.plant, place), plantedAtBest: !monthDay }
+          : z,
+      );
+      const layout = { ...s.layout, zones };
+      return { layout, telemetry: frameAt(s.activeDateTime, layout) };
+    }),
   selectEntity: (type, id) => set({ selectedEntity: { type, id } }),
   clearSelection: () => set({ selectedEntity: NOTHING }),
   toggleLayer: (layer) => set((s) => ({ layers: { ...s.layers, [layer]: !s.layers[layer] } })),

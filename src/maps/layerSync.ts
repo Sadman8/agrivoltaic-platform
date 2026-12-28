@@ -46,9 +46,7 @@ function sampleRgb(stops: readonly (readonly [number, string])[], value: number)
     const [lo, loColor] = stops[i - 1];
     if (value <= hi) {
       const t = (value - lo) / (hi - lo);
-      const a = toRgb(loColor);
-      const b = toRgb(hiColor);
-      return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+      return mix(toRgb(loColor), toRgb(hiColor), t);
     }
   }
   return toRgb(stops[stops.length - 1][1]);
@@ -75,11 +73,12 @@ export const MOISTURE_SCALE: Scale = {
 
 export const NDVI_SCALE: Scale = {
   title: 'Plant health (NDVI)',
-  low: '0.5',
+  low: '0.15, bare soil',
   high: '0.85',
   stops: [
-    [0.5, '#c9a545'],
-    [0.65, '#9db44a'],
+    [0.15, '#a88663'],
+    [0.4, '#d3b550'],
+    [0.6, '#a3b64b'],
     [0.75, '#5a9440'],
     [0.85, '#20602f'],
   ],
@@ -105,12 +104,30 @@ export function scaleGradient(scale: Scale): string {
   return `linear-gradient(to right, ${parts.join(', ')})`;
 }
 
+function mix(a: Rgb, b: Rgb, t: number): Rgb {
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+}
+
+const FRESH = toRgb('#a9cf62');
+const FADED = toRgb('#c2ab55');
+const SOIL = toRgb('#94745a');
+
+/** Colour of a crop's leaves: fresh and light on young plants, yellow when they die back. */
 export function zoneColor(zone: CropZone, tint: CropTint, frame: TelemetryFrame | null): string {
-  if (tint === 'ndvi') return toHex(sampleRgb(NDVI_SCALE.stops, zone.ndvi));
-  if (tint === 'moisture' && frame) {
-    return toHex(sampleRgb(MOISTURE_SCALE.stops, frame.zones[zone.id].moisturePct));
-  }
-  return zone.color;
+  const reading = frame?.zones[zone.id];
+  if (!reading) return zone.color;
+  const { growth, moisturePct } = reading;
+  if (tint === 'ndvi') return toHex(sampleRgb(NDVI_SCALE.stops, growth.ndvi));
+  if (tint === 'moisture') return toHex(sampleRgb(MOISTURE_SCALE.stops, moisturePct));
+  const young = mix(toRgb(zone.color), FRESH, 0.5 * Math.max(0, 1 - growth.size / 0.7));
+  return toHex(mix(young, FADED, growth.fading * 0.75));
+}
+
+/** Colour of a whole bed seen from above, where soil shows between small plants. */
+export function bedColor(zone: CropZone, tint: CropTint, frame: TelemetryFrame | null): string {
+  const leaves = zoneColor(zone, tint, frame);
+  if (tint !== 'natural' || !frame) return leaves;
+  return toHex(mix(SOIL, toRgb(leaves), frame.zones[zone.id].growth.cover));
 }
 
 /** Paints the day's light grid once; the map and the 3D ground both use this picture. */

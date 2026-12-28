@@ -12,6 +12,7 @@ import type {
   TelemetryFrame,
   ZoneReading,
 } from '../types/platform';
+import { growthOn } from './growthModel';
 import { airTemperature, humidity, irradianceAt, PAR_PER_WATT } from './weather';
 
 const IRRIGATION_START = 360; // 06:00
@@ -56,7 +57,7 @@ export function frameAt(iso: string, layout: SiteLayout, noise = 0): TelemetryFr
   // Sunlight landing on the tilted panels, W/m2.
   const facing = Math.max(0, sun.direction.x * Math.sin(angle) + sun.direction.y * Math.cos(angle));
   const onPanel = light.beam * facing + (light.diffuse * (1 + Math.cos(angle))) / 2;
-  const airTempC = airTemperature(date, minutes) + noise * 0.1;
+  const airTempC = airTemperature(date, minutes, site.origin.lat) + noise * 0.1;
   const cellTemp = airTempC + onPanel * 0.028;
   const yieldPerKw = (onPanel / 1000) * (1 - 0.0035 * (cellTemp - 25)) * 0.9;
 
@@ -75,14 +76,17 @@ export function frameAt(iso: string, layout: SiteLayout, noise = 0): TelemetryFr
 
   const zones: Record<string, ZoneReading> = {};
   let moistureSum = 0;
+  const place = { origin: site.origin, tracker };
   for (const zone of layout.zones) {
+    const growth = growthOn(zone, date, place);
     const moisturePct = zoneMoisture(zone, minutes) + noise * 0.15;
     const [low, high] = zone.moistureRange;
     moistureSum += moisturePct;
     zones[zone.id] = {
       moisturePct,
       par: zone.underPanels ? parUnder : parOpen,
-      status: moisturePct < low || moisturePct > high ? 'warning' : 'nominal',
+      status: growth.standing && (moisturePct < low || moisturePct > high) ? 'warning' : 'nominal',
+      growth,
     };
   }
 

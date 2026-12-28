@@ -1,8 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { buildField, CROP_KINDS, CROPS, LIMITS } from '../data/fieldBuilder';
+import { CROP_KINDS, CROPS } from '../data/crops';
+import { buildField, LIMITS } from '../data/fieldBuilder';
+import { adviceFor } from '../data/growthAdvice';
+import { bestPlanting, formatDay, growSeason, yearlyDay } from '../data/growthModel';
 import { COLORS } from '../maps/layerSync';
 import { usePlatformStore } from '../store/usePlatformStore';
 import type { CropKind, FieldSpec, GroundRect, SiteLayout } from '../types/platform';
+import { PlantingSelect } from './PlantingSelect';
 
 /** Number boxes hold text while someone types, so half-typed numbers are not thrown away. */
 interface Draft {
@@ -14,6 +18,8 @@ interface Draft {
   rowSpacing: string;
   panelHeight: string;
   crops: CropKind[];
+  /** One for each crop; empty text means the best day at this place. */
+  plantingDays: string[];
 }
 
 const input = 'mt-1 w-full rounded border border-line bg-white px-2.5 py-2';
@@ -28,6 +34,7 @@ function toDraft(spec: FieldSpec | null): Draft {
     rowSpacing: String(spec?.rowSpacing ?? 8.5),
     panelHeight: String(spec?.panelHeight ?? 3.6),
     crops: spec?.crops ?? ['lettuce', 'potato'],
+    plantingDays: (spec?.crops ?? ['lettuce', 'potato']).map((_, i) => spec?.plantingDays?.[i] ?? ''),
   };
 }
 
@@ -48,6 +55,7 @@ function toSpec(draft: Draft, id: string): FieldSpec {
     rowSpacing: number(draft.rowSpacing, LIMITS.rowSpacing, 8.5),
     panelHeight: number(draft.panelHeight, LIMITS.panelHeight, 3.6),
     crops: draft.crops,
+    plantingDays: draft.plantingDays,
   };
 }
 
@@ -57,6 +65,20 @@ function Label({ text, children }: { text: string; children: ReactNode }) {
       <span className="text-sm text-slate">{text}</span>
       {children}
     </label>
+  );
+}
+
+/** When one crop will be ready at this place, and whether it gets enough light. */
+function CropOutlook({ crop, planted, layout }: { crop: CropKind; planted: string; layout: SiteLayout }) {
+  const place = { origin: layout.site.origin, tracker: layout.tracker };
+  const season = growSeason(crop, true, yearlyDay(planted, new Date().getFullYear()), place);
+  const { status, text } = adviceFor(crop, true, season, place);
+  const ready = season.ready === null ? '' : `Ready around ${formatDay(season.ready)}. `;
+  return (
+    <p className={`mt-1 text-sm ${status === 'warning' ? 'text-alert' : 'text-slate'}`}>
+      {ready}
+      {text}
+    </p>
   );
 }
 
@@ -145,6 +167,11 @@ export function FieldDialog({ spec, onClose }: { spec: FieldSpec | null; onClose
     saveField(toSpec(draft, id));
     onClose();
   };
+
+  const placed = draft.lat.trim() !== '' && draft.lng.trim() !== '';
+  const setCrops = (lines: [CropKind, string][]) =>
+    setDraft((d) => ({ ...d, crops: lines.map(([c]) => c), plantingDays: lines.map(([, p]) => p) }));
+  const cropLines = draft.crops.map((c, i): [CropKind, string] => [c, draft.plantingDays[i]]);
 
   const range = ([min, max]: readonly [number, number]) => ({ min, max });
 
@@ -267,43 +294,61 @@ export function FieldDialog({ spec, onClose }: { spec: FieldSpec | null; onClose
         </fieldset>
 
         <fieldset>
-          <legend className="mb-1 font-medium">Crops under the panels</legend>
+          <legend className="mb-1 font-medium">Crops under the panels, and when to plant them</legend>
           <ol className="space-y-2">
-            {draft.crops.map((crop, i) => (
-              // The order is the identity here: each line is a place in the field.
-              <li key={i} className="flex gap-2">
-                <select
-                  aria-label={`Crop ${i + 1}`}
-                  value={crop}
-                  onChange={(e) => {
-                    const next = e.target.value as CropKind;
-                    set('crops', draft.crops.map((c, j) => (j === i ? next : c)));
-                  }}
-                  className="min-w-0 flex-1 rounded border border-line bg-white px-2.5 py-2"
-                >
-                  {CROP_KINDS.map((k) => (
-                    <option key={k} value={k}>
-                      {CROPS[k].crop}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  disabled={draft.crops.length <= LIMITS.crops[0]}
-                  onClick={() => set('crops', draft.crops.filter((_, j) => j !== i))}
-                  className="rounded border border-line bg-white px-3 text-sm hover:bg-mist disabled:opacity-40"
-                >
-                  Remove<span className="sr-only"> crop {i + 1}</span>
-                </button>
-              </li>
-            ))}
+            {cropLines.map(([crop, planted], i) => {
+              const place = { origin: layout.site.origin, tracker: layout.tracker };
+              const best = bestPlanting(crop, place);
+              const change = (line: [CropKind, string]) =>
+                setCrops(cropLines.map((old, j) => (j === i ? line : old)));
+              return (
+                // The order is the identity here: each line is a place in the field.
+                <li key={i}>
+                  <div className="flex flex-wrap gap-2 sm:flex-nowrap">
+                    <select
+                      aria-label={`Crop ${i + 1}`}
+                      value={crop}
+                      onChange={(e) => change([e.target.value as CropKind, planted])}
+                      className="min-w-0 basis-full rounded border border-line bg-white px-2.5 py-2 sm:flex-1 sm:basis-0"
+                    >
+                      {CROP_KINDS.map((k) => (
+                        <option key={k} value={k}>
+                          {CROPS[k].crop}
+                        </option>
+                      ))}
+                    </select>
+                    <PlantingSelect
+                      label={`Planting day for crop ${i + 1}`}
+                      value={planted}
+                      best={best}
+                      onChange={(day) => change([crop, day])}
+                      className="min-w-0 flex-1 rounded border border-line bg-white px-2.5 py-2"
+                    />
+                    <button
+                      type="button"
+                      disabled={draft.crops.length <= LIMITS.crops[0]}
+                      onClick={() => setCrops(cropLines.filter((_, j) => j !== i))}
+                      className="rounded border border-line bg-white px-3 text-sm hover:bg-mist disabled:opacity-40"
+                    >
+                      Remove<span className="sr-only"> crop {i + 1}</span>
+                    </button>
+                  </div>
+                  {placed && <CropOutlook crop={crop} planted={planted || best} layout={layout} />}
+                </li>
+              );
+            })}
           </ol>
+          {!placed && (
+            <p className="mt-2 text-sm text-slate">
+              Fill in where the field is to see if these crops get enough light there.
+            </p>
+          )}
           <button
             type="button"
             disabled={draft.crops.length >= LIMITS.crops[1]}
             onClick={() => {
               const next = CROP_KINDS.find((k) => !draft.crops.includes(k)) ?? CROP_KINDS[0];
-              set('crops', [...draft.crops, next]);
+              setCrops([...cropLines, [next, '']]);
             }}
             className="mt-2 rounded border border-line bg-white px-3 py-1.5 text-sm font-medium hover:bg-mist disabled:opacity-40"
           >
@@ -312,7 +357,8 @@ export function FieldDialog({ spec, onClose }: { spec: FieldSpec | null; onClose
         </fieldset>
 
         <p className="text-sm text-slate">
-          The sun and shade are worked out for this place. The sensor readings are simulated.
+          The sun, shade and growth are worked out for this place with simple formulas. The sensor
+          readings are simulated.
         </p>
 
         {removing && spec ? (

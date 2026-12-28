@@ -32,7 +32,8 @@ export function Scene3DView() {
 
       unsubscribe = store.subscribe((now, before) => {
         // A different field gets a new scene; this one is about to go.
-        if (now.layout !== s.layout) return;
+        if (now.revision !== s.revision) return;
+        view.setSteadySky(now.playing && now.timeline === 'season');
         if (now.activeDateTime !== before.activeDateTime) view.setTime(now.activeDateTime);
         if (now.layers !== before.layers) view.setLayers(now.layers);
         if (now.cropTint !== before.cropTint) view.setCropTint(now.cropTint);

@@ -16,12 +16,12 @@ import type {
 } from '../types/platform';
 import { COUNTRYSIDE_SIZE, paintCountryside } from './groundPainter';
 import {
+  bedColor,
   COLORS,
   locateEntity,
   paintDailyLight,
   STATUS_COLORS,
   viewLink,
-  zoneColor,
   type FieldView,
 } from './layerSync';
 
@@ -67,7 +67,7 @@ function mapPieces(layout: SiteLayout) {
   function zoneFeatures(s: PlatformState): FeatureCollection {
     return collection(
       layout.zones.map((z) =>
-        rectFeature(z.bounds, { id: z.id, color: zoneColor(z, s.cropTint, s.telemetry) }),
+        rectFeature(z.bounds, { id: z.id, color: bedColor(z, s.cropTint, s.telemetry) }),
       ),
     );
   }
@@ -219,7 +219,7 @@ export default function Map2DView() {
   useEffect(() => {
     const container = host.current!;
     const store = usePlatformStore;
-    const { layout } = store.getState();
+    const { layout, revision } = store.getState();
     const { origin, timeZone } = layout.site;
     const { buildStyle, zoneFeatures, sensorFeatures, selectionFeatures, lightPicture } =
       mapPieces(layout);
@@ -248,7 +248,7 @@ export default function Map2DView() {
     const labels = layout.zones.map((z) => {
       const el = document.createElement('div');
       el.className = 'zone-label';
-      el.textContent = z.name;
+      el.append(z.name, document.createElement('small'));
       const at = groundToLngLat(
         { x: (z.bounds.minX + z.bounds.maxX) / 2, z: (z.bounds.minZ + z.bounds.maxZ) / 2 },
         origin,
@@ -315,6 +315,11 @@ export default function Map2DView() {
 
     /** The feed ticks often; only redraw the features whose colours really changed. */
     const applyReadings = (s: PlatformState) => {
+      layout.zones.forEach((z, i) => {
+        const stage = s.telemetry?.zones[z.id].growth.stage ?? '';
+        const line = labels[i].lastElementChild!;
+        if (line.textContent !== stage) line.textContent = stage;
+      });
       const zones = zoneFeatures(s);
       const zoneKey = zones.features.map((f) => f.properties!.color).join();
       if (zoneKey !== zonesShown) {
@@ -346,7 +351,7 @@ export default function Map2DView() {
 
       unsubscribe = store.subscribe((now, before) => {
         // A different field gets a new map; this one is about to go.
-        if (now.layout !== layout) return;
+        if (now.revision !== revision) return;
         if (now.layers !== before.layers) applyLayers(now);
         if (now.layers !== before.layers || now.activeDateTime !== before.activeDateTime) {
           applyLight(now);

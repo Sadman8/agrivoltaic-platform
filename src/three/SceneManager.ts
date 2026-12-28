@@ -26,6 +26,7 @@ import { RaycastController, type Hit } from './RaycastController';
 
 const OPENING_BEARING = 332;
 const OPENING_ELEVATION = 17;
+const FAIR_WEATHER = 0.12;
 
 /**
  * Owns the renderer, the scene and the frame loop. React only creates it, forwards state to it
@@ -55,6 +56,7 @@ export class SceneManager {
   private iso = '';
   private layers: LayerVisibility | null = null;
   private tint: CropTint = 'natural';
+  private steadySky = false;
   private frame: TelemetryFrame | null = null;
 
   constructor(
@@ -143,11 +145,19 @@ export class SceneManager {
     const { site, tracker } = this.layout;
     const sun = sunAt(iso, site.origin);
     const { date, minutes } = siteClock(iso, site.timeZone);
-    this.lighting.setSun(sun, 1 - clearness(date, minutes), minutes);
+    const cloud = this.steadySky ? FAIR_WEATHER : 1 - clearness(date, minutes);
+    this.lighting.setSun(sun, cloud, minutes);
     this.materials.setLamps(this.lighting.lampLevel);
     this.solar.setTilt(trackerAngle(sun, tracker));
     this.refreshHeatmap();
     this.invalidate();
+  }
+
+  /** While the days race past, the same light fair-weather clouds are kept, so nothing flickers. */
+  setSteadySky(steady: boolean): void {
+    if (steady === this.steadySky) return;
+    this.steadySky = steady;
+    this.setTime(this.iso);
   }
 
   setLayers(layers: LayerVisibility): void {
@@ -169,6 +179,7 @@ export class SceneManager {
   setTelemetry(frame: TelemetryFrame): void {
     this.frame = frame;
     if (this.sensors.update(frame)) this.invalidate();
+    if (this.crops.setGrowth((zone) => frame.zones[zone.id].growth)) this.invalidate();
     this.recolorCrops();
   }
 
@@ -313,7 +324,11 @@ export class SceneManager {
       const name = rows.find((r) => r.id === id)!.name;
       return kw === undefined ? name : `${name}, ${kw.toFixed(1)} kW`;
     }
-    if (type === 'crop_zone') return zones.find((z) => z.id === id)!.name;
+    if (type === 'crop_zone') {
+      const { name } = zones.find((z) => z.id === id)!;
+      const growth = this.frame?.zones[id].growth;
+      return growth ? `${name}: ${growth.stage.toLowerCase()}` : name;
+    }
     return sensors.find((s) => s.id === id)!.name;
   }
 }

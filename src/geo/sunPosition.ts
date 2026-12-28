@@ -12,8 +12,8 @@ export interface SunState {
 }
 
 /** SunCalc 2 returns degrees, with azimuth measured clockwise from north. */
-export function sunAt(iso: string, origin: LngLat): SunState {
-  const { altitude, azimuth } = getPosition(new Date(iso), origin.lat, origin.lng);
+export function sunAtMoment(ms: number, origin: LngLat): SunState {
+  const { altitude, azimuth } = getPosition(new Date(ms), origin.lat, origin.lng);
   const flat = Math.cos(altitude * DEG);
   return {
     altitudeDeg: altitude,
@@ -25,6 +25,8 @@ export function sunAt(iso: string, origin: LngLat): SunState {
     },
   };
 }
+
+export const sunAt = (iso: string, origin: LngLat): SunState => sunAtMoment(Date.parse(iso), origin);
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
 

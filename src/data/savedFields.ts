@@ -1,5 +1,6 @@
 import type { CropKind, FieldSpec } from '../types/platform';
-import { CROPS, LIMITS } from './fieldBuilder';
+import { CROPS } from './crops';
+import { LIMITS } from './fieldBuilder';
 
 const FIELDS_KEY = 'agrivoltaic.fields';
 const OPEN_KEY = 'agrivoltaic.openField';
@@ -18,6 +19,15 @@ function knownTimeZone(value: unknown): value is string {
   }
 }
 
+/** Fields saved before planting days existed do not have them; that is fine. */
+function plantingDays(value: unknown): boolean {
+  if (value === undefined) return true;
+  return (
+    Array.isArray(value) &&
+    value.every((d) => typeof d === 'string' && /^(|(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01]))$/.test(d))
+  );
+}
+
 /** Saved data can be old or edited by hand, so anything that does not fit is left out. */
 function isFieldSpec(value: unknown): value is FieldSpec {
   if (typeof value !== 'object' || value === null) return false;
@@ -34,7 +44,8 @@ function isFieldSpec(value: unknown): value is FieldSpec {
     within(LIMITS.panelHeight, f.panelHeight) &&
     Array.isArray(f.crops) &&
     within(LIMITS.crops, f.crops.length) &&
-    f.crops.every((c) => typeof c === 'string' && Object.hasOwn(CROPS, c as CropKind))
+    f.crops.every((c) => typeof c === 'string' && Object.hasOwn(CROPS, c as CropKind)) &&
+    plantingDays(f.plantingDays)
   );
 }
 

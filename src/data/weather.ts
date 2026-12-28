@@ -43,12 +43,26 @@ export function irradianceAt(date: string, minutes: number, sun: SunState): Irra
   return { direct, diffuse: total - direct, beam: Math.min(980, direct / Math.max(up, 0.05)) };
 }
 
-export function airTemperature(date: string, minutes: number): number {
+/** Nights get this much colder than the average of the day, and afternoons as much warmer, in °C. */
+export const NIGHT_DROP = 7;
+
+/**
+ * Average temperature of one day. It follows the distance from the equator, with midsummer in
+ * July in the north and in January in the south. Height above the sea is left out.
+ */
+export function meanTemperature(date: string, latitude: number): number {
   const day = Date.parse(`${date}T00:00:00Z`);
   const dayOfYear = (day - Date.parse(`${date.slice(0, 4)}-01-01T00:00:00Z`)) / 86_400_000;
-  const seasonal = 18.5 + 9 * Math.cos(((dayOfYear - 205) / 365) * 360 * DEG);
-  const daily = 7 * Math.cos(((minutes / 60 - 15.5) / 24) * 360 * DEG);
-  return seasonal + daily + (clearness(date, 780) - 0.85) * 6;
+  const yearly = 27 - 0.00605 * latitude ** 2;
+  const swing = 15 * (1 - Math.exp(-Math.abs(latitude) / 41));
+  const warmestDay = latitude >= 0 ? 205 : 22;
+  const seasonal = yearly + swing * Math.cos(((dayOfYear - warmestDay) / 365) * 360 * DEG);
+  return seasonal + (clearness(date, 780) - 0.85) * 6;
+}
+
+export function airTemperature(date: string, minutes: number, latitude: number): number {
+  const daily = NIGHT_DROP * Math.cos(((minutes / 60 - 15.5) / 24) * 360 * DEG);
+  return meanTemperature(date, latitude) + daily;
 }
 
 export function humidity(date: string, minutes: number): number {

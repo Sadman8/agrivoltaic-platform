@@ -57,6 +57,9 @@ const zones: CropZone[] = [
     moistureRange: [23, 36],
     dailyLightRange: [14, 26],
     ndvi: 0.78,
+    planted: '05-01',
+    plantedAtBest: false,
+    planting: 0,
   },
   {
     id: 'Z2',
@@ -70,6 +73,9 @@ const zones: CropZone[] = [
     moistureRange: [22, 34],
     dailyLightRange: [17, 30],
     ndvi: 0.71,
+    planted: '03-01',
+    plantedAtBest: false,
+    planting: 1,
   },
   {
     id: 'Z3',
@@ -83,6 +89,9 @@ const zones: CropZone[] = [
     moistureRange: [24, 38],
     dailyLightRange: [18, 34],
     ndvi: 0.74,
+    planted: '04-15',
+    plantedAtBest: false,
+    planting: 2,
   },
   {
     id: 'Z4',
@@ -96,6 +105,9 @@ const zones: CropZone[] = [
     moistureRange: [23, 35],
     dailyLightRange: [20, 38],
     ndvi: 0.66,
+    planted: '03-15',
+    plantedAtBest: false,
+    planting: 3,
   },
   {
     id: 'Z5',
@@ -109,6 +121,9 @@ const zones: CropZone[] = [
     moistureRange: [23, 37],
     dailyLightRange: [13, 25],
     ndvi: 0.81,
+    planted: '05-15',
+    plantedAtBest: false,
+    planting: 4,
   },
   {
     id: 'Z6',
@@ -122,6 +137,9 @@ const zones: CropZone[] = [
     moistureRange: [22, 36],
     dailyLightRange: [18, 35],
     ndvi: 0.69,
+    planted: '04-15',
+    plantedAtBest: false,
+    planting: 5,
   },
   {
     id: 'Z7',
@@ -135,6 +153,9 @@ const zones: CropZone[] = [
     moistureRange: [23, 36],
     dailyLightRange: [14, 26],
     ndvi: 0.58,
+    planted: '05-01',
+    plantedAtBest: false,
+    planting: 0,
   },
 ];
 

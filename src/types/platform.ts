@@ -90,7 +90,14 @@ export interface CropZone {
   moistureRange: [number, number];
   /** Daily light the crop does well with, in mol/m2/day. */
   dailyLightRange: [number, number];
+  /** Plant health (NDVI) of the full-grown crop. */
   ndvi: number;
+  /** Planting day in every year, as month and day: "05-01" is 1 May. */
+  planted: string;
+  /** True when the app chose that day because it gives the biggest harvest. */
+  plantedAtBest: boolean;
+  /** Zones with the same number are planted together, so they can be compared. */
+  planting: number;
 }
 
 export type SensorKind = 'soil' | 'light' | 'weather';
@@ -128,15 +135,38 @@ export interface FieldSpec {
   /** Height of the turning axis above the ground, in metres. */
   panelHeight: number;
   crops: CropKind[];
+  /** Planting day for each crop, as "05-01". Empty text or nothing means the best day here. */
+  plantingDays?: string[];
 }
 
 export type Status = 'nominal' | 'warning' | 'offline';
+
+/** How far a crop has come on one day. */
+export interface ZoneGrowth {
+  /** False while the beds are bare, from harvest to the next planting. */
+  standing: boolean;
+  /** For people, for example "Growing leaves". */
+  stage: string;
+  /** Days since planting. */
+  day: number;
+  /** 0 when planted, 1 when ready to harvest. */
+  age: number;
+  /** Width of the plants compared with full-grown ones, from 0 to 1. */
+  size: number;
+  /** Share of the bed the leaves cover, from 0 to 1. */
+  cover: number;
+  /** How far the leaves have yellowed before harvest, from 0 to 1. */
+  fading: number;
+  ndvi: number;
+}
 
 export interface ZoneReading {
   moisturePct: number;
   /** Light reaching the crop right now, in umol/m2/s. */
   par: number;
+  /** About the water in the soil; bare beds are always fine. */
   status: Status;
+  growth: ZoneGrowth;
 }
 
 export interface SensorReading {

@@ -1,9 +1,10 @@
 import * as THREE from 'three';
+import { CROPS } from '../../data/crops';
 import { seededRandom } from '../../maps/groundPainter';
 import { COLORS } from '../../maps/layerSync';
-import type { CropKind, CropZone, SiteLayout } from '../../types/platform';
+import type { CropKind, CropZone, SiteLayout, ZoneGrowth } from '../../types/platform';
 import type { SceneAssets } from '../assets';
-import { LodField, type Viewpoint } from '../LodField';
+import { HIDDEN, LodField, type Viewpoint } from '../LodField';
 import type { MaterialSet } from '../materials';
 import { postOffsets } from './SolarArrayBuilder';
 
@@ -32,6 +33,19 @@ const PLANTING: Record<CropKind, Planting> = {
   potato: { lines: [0], spacing: 0.42, size: 1.15, detail: [6, 13, 50] },
   bean: { lines: [-0.24, 0.24], spacing: 0.46, size: 1.05, detail: [6, 13, 55] },
 };
+
+/**
+ * The models of each crop, from sowing to harvest. `width` is how wide a model is beside the
+ * full-grown one, and plants change to the next model once they are `until` as wide.
+ */
+const STAGES = [
+  { name: 'seedling', width: 0.27, until: 0.34, near: 0.7 },
+  { name: 'young', width: 0.66, until: Infinity, near: 0.85 },
+  { name: 'full', width: 1, until: Infinity, near: 1 },
+] as const;
+/** A bean seedling is much shorter than the canes it will climb. */
+const BEAN_WIDTHS = [0.1, 0.52, 1];
+const BEAN_SPROUT_UNTIL = 0.2;
 
 /** Across one bed: flat path, sloping shoulder, rounded top. x runs from 0 to 1. */
 const PROFILE: [x: number, height: number, shade: number][] = [
@@ -99,8 +113,15 @@ function buildBeds(zone: CropZone, beds: number): THREE.BufferGeometry {
 interface ZoneMeshes {
   zone: CropZone;
   plants: LodField;
+  /** Bamboo canes for beans; they stand at full height from planting day. */
+  canes: LodField | null;
+  /** Every plant at full size. */
+  fullSize: Float32Array;
+  /** How far each plant runs ahead of its neighbours or behind them, from -1 to 1. */
+  vigour: Float32Array;
   tint: THREE.Color;
   shown: string;
+  grown: string;
 }
 
 /** Raised soil beds, drip watering and real plant models, coloured by crop or by a reading. */
@@ -161,6 +182,7 @@ export class CropZoneBuilder {
     const perLine = Math.floor((maxZ - minZ - 1.6) / spacing);
     const matrices: THREE.Matrix4[] = [];
     const colors: THREE.Color[] = [];
+    const vigour: number[] = [];
     const turn = new THREE.Quaternion();
     const lean = new THREE.Euler();
     for (let b = 0; b < beds; b++) {
@@ -182,22 +204,81 @@ export class CropZoneBuilder {
             ),
           );
           colors.push(new THREE.Color(tone * (1 + warm), tone, tone * (1 - warm)));
+          vigour.push(rnd() * 2 - 1);
         }
       }
     }
     const tint = new THREE.Color(zone.color);
     const leaf = this.materials.leaf(tint);
+    const model = (name: string) => this.assets.models.get(name)!.geometry;
     const plants = new LodField(
-      [0, 1, 2, 3].map((d) => ({
-        geometry: this.assets.models.get(`${zone.plant}_${d}`)!.geometry,
-        material: leaf,
-        until: detail[d] ?? Infinity,
-      })),
+      STAGES.flatMap((stage) =>
+        [0, 1, 2, 3].map((d) => ({
+          geometry: model(`${zone.plant}_${stage.name}_${d}`),
+          material: leaf,
+          // Small plants can turn into simple shapes sooner.
+          until: detail[d] ? detail[d] * stage.near : Infinity,
+        })),
+      ),
       matrices,
       colors,
+      STAGES.length,
     );
     this.plantGroup.add(plants.group);
-    this.zones.push({ zone, plants, tint, shown: zone.color });
+
+    let canes: LodField | null = null;
+    if (zone.plant === 'bean') {
+      canes = new LodField(
+        [0, 1, 2].map((d) => ({
+          geometry: model(`cane_${d}`),
+          material: leaf,
+          until: [6, 30, Infinity][d],
+        })),
+        matrices,
+      );
+      this.plantGroup.add(canes.group);
+    }
+    this.zones.push({
+      zone,
+      plants,
+      canes,
+      fullSize: plants.snapshot(),
+      vigour: Float32Array.from(vigour),
+      tint,
+      shown: zone.color,
+      grown: '',
+    });
+  }
+
+  /** Brings every plant to its size for the day; returns true if anything changed. */
+  setGrowth(growthOf: (zone: CropZone) => ZoneGrowth): boolean {
+    let changed = false;
+    for (const entry of this.zones) {
+      const { standing, age, size } = growthOf(entry.zone);
+      const key = `${standing},${age.toFixed(4)},${size.toFixed(4)}`;
+      if (entry.grown === key) continue;
+      entry.grown = key;
+      changed = true;
+      if (entry.canes) entry.canes.group.visible = standing;
+
+      const { plants, fullSize, vigour } = entry;
+      const bean = entry.zone.plant === 'bean';
+      const { bearsFrom } = CROPS[entry.zone.plant];
+      const sproutUntil = bean ? BEAN_SPROUT_UNTIL : STAGES[0].until;
+      for (let i = 0; i < plants.count; i++) {
+        if (!standing) {
+          plants.setStage(i, HIDDEN, fullSize, 0);
+          continue;
+        }
+        // Early on, some plants are clearly ahead of others; later they even out.
+        const wide = Math.min(1, size * (1 + vigour[i] * 0.16 * (1.3 - size)));
+        let stage = wide < sproutUntil ? 0 : 1;
+        if (stage && age + vigour[i] * 0.05 >= bearsFrom) stage = 2;
+        const width = bean ? BEAN_WIDTHS[stage] : STAGES[stage].width;
+        plants.setStage(i, stage, fullSize, wide / width);
+      }
+    }
+    return changed;
   }
 
   /** Black drip lines along the beds, fed by a header pipe at the road end. */
@@ -241,7 +322,10 @@ export class CropZoneBuilder {
 
   update(view: Viewpoint): void {
     if (!this.plantGroup.visible) return;
-    for (const { plants } of this.zones) plants.update(view);
+    for (const { plants, canes } of this.zones) {
+      plants.update(view);
+      if (canes?.group.visible) canes.update(view);
+    }
     for (const field of this.extras) field.update(view);
   }
 

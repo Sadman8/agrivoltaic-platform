@@ -1,10 +1,22 @@
 import { useEffect, useMemo, type ReactNode } from 'react';
+import { adviceFor } from '../data/growthAdvice';
+import {
+  bestPlanting,
+  dayNumber,
+  formatDay,
+  growSeason,
+  harvestOf,
+  seasonOn,
+  yearlyDay,
+} from '../data/growthModel';
 import { groundToLngLat } from '../geo/projection';
 import { dailyLight } from '../geo/shadeModel';
 import { siteClock } from '../geo/sunPosition';
 import { STATUS_COLORS } from '../maps/layerSync';
 import { usePlatformStore } from '../store/usePlatformStore';
 import type { CropZone, PanelRow, SensorNode, Status, TelemetryFrame } from '../types/platform';
+import { PlantingSelect } from './PlantingSelect';
+import { SeasonShape } from './SeasonShape';
 
 const useLayout = () => usePlatformStore((s) => s.layout);
 
@@ -95,6 +107,80 @@ function RowDetails({ row, frame }: { row: PanelRow; frame: TelemetryFrame }) {
   );
 }
 
+/** Where the crop is between planting and harvest, and whether it gets what it needs. */
+function Growth({ zone, frame, date }: { zone: CropZone; frame: TelemetryFrame; date: string }) {
+  const layout = useLayout();
+  const setPlantingDay = usePlatformStore((s) => s.setPlantingDay);
+  const place = useMemo(
+    () => ({ origin: layout.site.origin, tracker: layout.tracker }),
+    [layout.site.origin, layout.tracker],
+  );
+  const { growth } = frame.zones[zone.id];
+  const today = dayNumber(date);
+  const season = seasonOn(zone, today, place);
+  const advice = adviceFor(zone.plant, zone.underPanels, season, place);
+  const nextPlanting = yearlyDay(zone.planted, new Date(season.planted * 86_400_000).getUTCFullYear() + 1);
+  const span = season.end - season.planted;
+  const at = Math.min(1, (today - season.planted + 0.5) / span);
+  const open = harvestOf(growSeason(zone.plant, false, season.planted, place));
+
+  return (
+    <>
+      <div>
+        <div className="flex items-baseline justify-between gap-3">
+          <p className="text-lg leading-snug font-medium">{growth.stage}</p>
+          {growth.standing && (
+            <p className="shrink-0 text-sm text-slate tabular-nums">Day {growth.day}</p>
+          )}
+        </div>
+        {growth.standing ? (
+          <>
+            <div className="relative mt-2 h-10 rounded-sm bg-mist">
+              <svg
+                viewBox={`0 0 ${span} 1`}
+                preserveAspectRatio="none"
+                className="absolute inset-0 h-full w-full"
+                aria-hidden="true"
+              >
+                <SeasonShape season={season} color={zone.color} from={season.planted} />
+              </svg>
+              <span className="season-marker" style={{ left: `${at * 100}%` }} />
+            </div>
+            <div className="mt-1.5 flex justify-between text-sm text-slate">
+              <span>Planted {formatDay(season.planted)}</span>
+              {season.ready !== null && (
+                <span>
+                  {today >= season.ready ? 'Ready since' : 'Ready'} {formatDay(season.ready)}
+                </span>
+              )}
+            </div>
+          </>
+        ) : (
+          <p className="mt-1 text-slate">
+            The beds are bare. The next planting day is {formatDay(nextPlanting)}.
+          </p>
+        )}
+      </div>
+      <StatusLine status={advice.status}>{advice.text}</StatusLine>
+      {zone.underPanels && open > 0 && season.ready !== null && (
+        <Readings
+          rows={[['Harvest compared with open field', `${Math.round((harvestOf(season) / open) * 100)}%`]]}
+        />
+      )}
+      <label className="flex items-center justify-between gap-3">
+        <span className="shrink-0 text-slate">Plant on</span>
+        <PlantingSelect
+          label={`Planting day for ${zone.crop.toLowerCase()}`}
+          value={zone.plantedAtBest ? '' : zone.planted}
+          best={bestPlanting(zone.plant, place)}
+          onChange={(day) => setPlantingDay(zone.planting, day)}
+          className="min-w-0 rounded border border-line bg-white px-2 py-1.5"
+        />
+      </label>
+    </>
+  );
+}
+
 function ZoneDetails({ zone, frame }: { zone: CropZone; frame: TelemetryFrame }) {
   const layout = useLayout();
   const { date } = siteClock(frame.time, layout.site.timeZone);
@@ -105,8 +191,9 @@ function ZoneDetails({ zone, frame }: { zone: CropZone; frame: TelemetryFrame })
   const { minX, maxX, minZ, maxZ } = zone.bounds;
   const [low, high] = zone.moistureRange;
 
-  const water =
-    reading.moisturePct < low
+  const water = !reading.growth.standing
+    ? 'Nothing is growing here, so there is no need to water.'
+    : reading.moisturePct < low
       ? 'Soil is too dry. Water this crop.'
       : reading.moisturePct > high
         ? 'Soil is too wet. Skip the next watering.'
@@ -114,6 +201,8 @@ function ZoneDetails({ zone, frame }: { zone: CropZone; frame: TelemetryFrame })
 
   return (
     <>
+      <Growth zone={zone} frame={frame} date={date} />
+      <hr className="border-line" />
       <StatusLine status={reading.status}>{water}</StatusLine>
       <RangeBar
         label="Soil moisture"
@@ -135,7 +224,7 @@ function ZoneDetails({ zone, frame }: { zone: CropZone; frame: TelemetryFrame })
         rows={[
           ['Share of open-field light', `${Math.round(share * 100)}%`],
           ['Light right now', `${Math.round(reading.par).toLocaleString('en')} µmol/m²/s`],
-          ['Plant health (NDVI)', zone.ndvi.toFixed(2)],
+          ['Plant health (NDVI)', reading.growth.ndvi.toFixed(2)],
           ['Area', `${((maxX - minX) * (maxZ - minZ)).toLocaleString('en')} m²`],
         ]}
       />
