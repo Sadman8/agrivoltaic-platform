@@ -8,6 +8,7 @@ import {
 } from '../maps/layerSync';
 import { usePlatformStore } from '../store/usePlatformStore';
 import type { CropTint, LayerVisibility } from '../types/platform';
+import { WeatherSwitch } from './WeatherSwitch';
 
 const LAYERS: { key: keyof LayerVisibility; label: string }[] = [
   { key: 'solarPanels', label: 'Solar panels' },
@@ -50,7 +51,7 @@ export function LayerControlPanel() {
         : null;
 
   return (
-    <section className="absolute top-3 left-3 w-52 rounded-md bg-paper/95 shadow-panel">
+    <section className="absolute top-3 left-3 max-h-[calc(100%-5rem)] w-52 overflow-y-auto rounded-md bg-paper/95 shadow-panel">
       <button
         type="button"
         aria-expanded={open}
@@ -107,6 +108,7 @@ export function LayerControlPanel() {
             </div>
           )}
           {scale && <Legend scale={scale} />}
+          <WeatherSwitch />
         </div>
       )}
     </section>

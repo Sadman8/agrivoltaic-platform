@@ -8,7 +8,7 @@ const DEMO_NAME = 'Vega demo field';
 
 /** The field's name doubles as the menu for switching, adding and editing fields. */
 export function FieldMenu() {
-  const { layout, fields, fieldsNotSaved, openField } = usePlatformStore();
+  const { layout, fields, notSaved, openField } = usePlatformStore();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<FieldSpec | 'new' | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -90,9 +90,9 @@ export function FieldMenu() {
               </li>
             ))}
           </ul>
-          {fieldsNotSaved && (
+          {notSaved && (
             <p className="px-4 pb-2 text-sm text-alert">
-              This browser did not save your fields. They will be gone when you close the page.
+              This browser did not save your last change. It will be gone when you close the page.
             </p>
           )}
           <div className="border-t border-line p-1.5">

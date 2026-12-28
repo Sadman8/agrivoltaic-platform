@@ -12,7 +12,7 @@ const GRAVEL_TILE = 2.1;
 
 /** Ground height: level on the farm, gentle hills in the distance. */
 export function heightAt(x: number, z: number): number {
-  const away = THREE.MathUtils.smoothstep(Math.hypot(x, z), 150, 480);
+  const away = THREE.MathUtils.smoothstep(Math.hypot(x, z), 170, 480);
   const roll =
     Math.sin(x * 0.011 + 1.3) * Math.cos(z * 0.009) +
     0.5 * Math.sin(x * 0.023 - z * 0.017) +
@@ -198,6 +198,7 @@ export class TerrainBuilder {
   private plantGrass(): void {
     const { boundary: b, yard, road } = this.layout.site;
     const { zones, sensors } = this.layout;
+    const beds = zones.flatMap((zone) => zone.strips);
     const rnd = seededRandom(41);
     const tufts: THREE.Matrix4[] = [];
     const tuftColors: THREE.Color[] = [];
@@ -205,7 +206,7 @@ export class TerrainBuilder {
     const flowerColors: THREE.Color[] = [];
     const petals = ['#f4f1e4', '#f2cf3f', '#d9534a', '#8f7fd0'].map((c) => new THREE.Color(c));
     const free = (x: number, z: number): boolean =>
-      !zones.some((zone) => inside(zone.bounds, x, z, 0.1)) &&
+      !beds.some((bed) => inside(bed, x, z, 0.1)) &&
       !inside(yard, x, z, -1.1) &&
       Math.abs(z - (road.minZ + road.maxZ) / 2) > 3.1 &&
       !sensors.some((s) => Math.hypot(s.position.x - x, s.position.z - z) < 0.5);
@@ -260,7 +261,7 @@ export class TerrainBuilder {
 
   /** Hedgerows by the farm, poplars along the track, an olive grove and trees further away. */
   private plantTrees(): void {
-    const { boundary: b } = this.layout.site;
+    const { boundary: b, yard } = this.layout.site;
     const rnd = seededRandom(23);
     type Spot = [x: number, z: number, size: number];
     const oaks: Spot[] = [];
@@ -274,7 +275,11 @@ export class TerrainBuilder {
     }
     for (let i = 0; i < 16; i++) {
       for (const side of [-1, 1]) {
-        poplars.push([b.maxX + 16 + i * 9 + rnd(), side * (6.5 + rnd()), 0.8 + rnd() * 0.35]);
+        const x = b.maxX + 16 + i * 9 + rnd();
+        const z = side * (6.5 + rnd());
+        // Room for the farmyard, when it stands beside the field.
+        if (inside(yard, x, z, 5)) continue;
+        poplars.push([x, z, 0.8 + rnd() * 0.35]);
       }
     }
     for (let i = 0; i < 20; i++) {
@@ -286,7 +291,7 @@ export class TerrainBuilder {
     for (let i = 0; i < 230; i++) {
       const x = (rnd() - 0.5) * 900;
       const z = (rnd() - 0.5) * 900;
-      if (inside(b, x, z, 26) || Math.abs(z) < 12) continue;
+      if (inside(b, x, z, 26) || inside(yard, x, z, 12) || Math.abs(z) < 12) continue;
       if (x > -84 && x < 116 && z < b.minZ && z > b.minZ - 140) continue;
       const spot: Spot = [x, z, 0.85 + rnd() * 0.6];
       (rnd() < 0.72 ? oaks : poplars).push(spot);

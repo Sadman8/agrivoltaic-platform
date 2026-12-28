@@ -6,7 +6,8 @@ const nameOf = (monthDay: string) => formatDay(yearlyDay(monthDay, 2026));
 export function PlantingSelect(props: {
   label: string;
   value: string;
-  best: string;
+  /** Not known while the field itself is not finished. */
+  best: string | null;
   onChange: (monthDay: string) => void;
   className: string;
 }) {
@@ -19,7 +20,9 @@ export function PlantingSelect(props: {
       onChange={(e) => onChange(e.target.value)}
       className={className}
     >
-      <option value="">Best day ({formatDayShort(yearlyDay(best, 2026))})</option>
+      <option value="">
+        {best ? `Best day (${formatDayShort(yearlyDay(best, 2026))})` : 'Best day'}
+      </option>
       {days.map((d) => (
         <option key={d} value={d}>
           {nameOf(d)}

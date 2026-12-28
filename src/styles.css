@@ -92,6 +92,61 @@
   font-weight: 400;
 }
 
+/* Corners of a field that is being drawn */
+.shape-corner {
+  width: 18px;
+  height: 18px;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  background: var(--color-ink);
+  box-shadow: 0 0 0 1px var(--color-ink);
+  cursor: grab;
+}
+
+/* The report on paper: only the page itself, in its real colours */
+@media print {
+  @page {
+    margin: 12mm;
+  }
+
+  html,
+  body {
+    height: auto;
+    overflow: visible;
+    background: #fff;
+  }
+
+  body:has(.report) #root,
+  .report-buttons {
+    display: none;
+  }
+
+  .report {
+    position: static;
+    overflow: visible;
+    background: #fff;
+    print-color-adjust: exact;
+  }
+
+  .report-page {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    box-shadow: none;
+    font-size: 11pt;
+  }
+
+  .report-block,
+  .report-page li,
+  .report-page tr {
+    break-inside: avoid;
+  }
+
+  .report-page h2 {
+    break-after: avoid;
+  }
+}
+
 /* Day and season ribbons */
 .day-ribbon:has(:focus-visible) {
   outline: 3px solid var(--color-sun);

@@ -1,8 +1,5 @@
-import {
-  SKY_VIEW_UNDER_PANELS,
-  shadedFraction,
-  trackerAngle,
-} from '../geo/shadeModel';
+import { shadedShare } from '../geo/shadeModel';
+import { rectArea } from '../geo/shapes';
 import { siteClock, sunAt } from '../geo/sunPosition';
 import type {
   CropZone,
@@ -12,15 +9,17 @@ import type {
   TelemetryFrame,
   ZoneReading,
 } from '../types/platform';
+import { spotOf } from './cropLight';
 import { growthOn } from './growthModel';
+import { rowYields } from './solarYield';
 import { airTemperature, humidity, irradianceAt, PAR_PER_WATT } from './weather';
 
 const IRRIGATION_START = 360; // 06:00
 
 /** Moisture peaks after the morning irrigation, then dries out; open ground dries faster. */
-function zoneMoisture(zone: CropZone, minutes: number): number {
+function zoneMoisture(zone: CropZone, covered: number, minutes: number): number {
   const since = (minutes - IRRIGATION_START + 1440) % 1440;
-  const dryOut = zone.underPanels ? 1100 : 520;
+  const dryOut = 520 + 580 * Math.min(1, covered / 0.5);
   return zone.baseMoisture + 7 * Math.exp(-since / dryOut);
 }
 
@@ -28,7 +27,6 @@ function readSensor(
   sensor: SensorNode,
   zones: Record<string, ZoneReading>,
   parOpen: number,
-  parUnder: number,
   airTemp: number,
 ): SensorReading {
   if (!sensor.online) return { status: 'offline', display: 'Offline' };
@@ -38,7 +36,7 @@ function readSensor(
   if (sensor.kind === 'light') {
     return {
       status: 'nominal',
-      display: `${Math.round(sensor.underPanels ? parUnder : parOpen)} µmol`,
+      display: `${Math.round(zones[sensor.zoneId ?? '']?.par ?? parOpen)} µmol`,
     };
   }
   const zone = zones[sensor.zoneId ?? ''];
@@ -48,63 +46,66 @@ function readSensor(
 /** Works out every reading on the site for one moment in time. */
 export function frameAt(iso: string, layout: SiteLayout, noise = 0): TelemetryFrame {
   const { site, tracker, rows } = layout;
+  const { climate } = site;
   const { date, minutes } = siteClock(iso, site.timeZone);
   const sun = sunAt(iso, site.origin);
-  const light = irradianceAt(date, minutes, sun);
-  const angle = trackerAngle(sun, tracker);
+  const light = irradianceAt(date, minutes, sun, climate);
   const wobble = 1 + noise * 0.012;
+  const airTempC = airTemperature(date, minutes, site.origin.lat, climate) + noise * 0.1;
 
-  // Sunlight landing on the tilted panels, W/m2.
-  const facing = Math.max(0, sun.direction.x * Math.sin(angle) + sun.direction.y * Math.cos(angle));
-  const onPanel = light.beam * facing + (light.diffuse * (1 + Math.cos(angle))) / 2;
-  const airTempC = airTemperature(date, minutes, site.origin.lat) + noise * 0.1;
-  const cellTemp = airTempC + onPanel * 0.028;
-  const yieldPerKw = (onPanel / 1000) * (1 - 0.0035 * (cellTemp - 25)) * 0.9;
-
+  const { angles, perKw } = rowYields(sun, light, airTempC, layout);
   const rowKw: Record<string, number> = {};
+  const rowTiltDeg: Record<string, number> = {};
   let powerKw = 0;
-  for (const row of rows) {
-    const kw = Math.max(0, row.ratedKw * yieldPerKw * row.health * wobble);
+  rows.forEach((row, i) => {
+    const kw = row.ratedKw * perKw[i] * row.health * wobble;
     rowKw[row.id] = kw;
+    rowTiltDeg[row.id] = (angles[i] * 180) / Math.PI;
     powerKw += kw;
-  }
+  });
 
   const parOpen = (light.direct + light.diffuse) * PAR_PER_WATT * wobble;
-  const lit = 1 - shadedFraction(sun, angle, tracker);
-  const parUnder =
-    (light.direct * lit + light.diffuse * SKY_VIEW_UNDER_PANELS) * PAR_PER_WATT * wobble;
-
   const zones: Record<string, ZoneReading> = {};
   let moistureSum = 0;
-  const place = { origin: site.origin, tracker };
+  let underSum = 0;
+  let underArea = 0;
   for (const zone of layout.zones) {
-    const growth = growthOn(zone, date, place);
-    const moisturePct = zoneMoisture(zone, minutes) + noise * 0.15;
+    const spot = spotOf(layout, zone);
+    const lit = rows.length ? 1 - shadedShare(zone.strips, sun, rows, angles, tracker.width) : 1;
+    const par = (light.direct * lit + light.diffuse * spot.sky) * PAR_PER_WATT * wobble;
+    if (zone.underPanels) {
+      const area = zone.strips.reduce((sum, s) => sum + rectArea(s), 0);
+      underSum += par * area;
+      underArea += area;
+    }
+    const growth = growthOn(zone, date, spot);
+    const moisturePct = zoneMoisture(zone, spot.covered, minutes) + noise * 0.15;
     const [low, high] = zone.moistureRange;
     moistureSum += moisturePct;
     zones[zone.id] = {
       moisturePct,
-      par: zone.underPanels ? parUnder : parOpen,
+      par,
       status: growth.standing && (moisturePct < low || moisturePct > high) ? 'warning' : 'nominal',
       growth,
     };
   }
+  const parUnder = underArea ? underSum / underArea : parOpen;
 
   const sensors: Record<string, SensorReading> = {};
   for (const s of layout.sensors) {
-    sensors[s.id] = readSensor(s, zones, parOpen, parUnder, airTempC);
+    sensors[s.id] = readSensor(s, zones, parOpen, airTempC);
   }
 
   return {
     time: iso,
     powerKw,
     airTempC,
-    humidityPct: humidity(date, minutes),
-    trackerAngleDeg: (angle * 180) / Math.PI,
+    humidityPct: humidity(date, minutes, climate),
     parOpen,
     parUnderPanels: parUnder,
     meanMoisturePct: moistureSum / layout.zones.length,
     rowKw,
+    rowTiltDeg,
     zones,
     sensors,
   };

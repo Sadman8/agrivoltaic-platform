@@ -1,12 +1,17 @@
+import { rectCorners } from '../geo/shapes';
 import type {
+  Climate,
   CropZone,
+  Design,
   FieldSpec,
   PanelRow,
   SensorNode,
   SiteLayout,
   TrackerSpec,
 } from '../types/platform';
-import { buildField, MODULE_KW, MODULES_PER_ROW, PANEL_WIDTH, ROW_LENGTH } from './fieldBuilder';
+import { withDesign } from './design';
+import { buildField } from './fieldBuilder';
+import { PANEL_WIDTH, toRow, USUAL_BAYS } from './panels';
 import { hash01 } from './weather';
 
 /** The demo field, laid out by hand. Everything in it is made-up sample data. */
@@ -14,7 +19,6 @@ import { hash01 } from './weather';
 const tracker: TrackerSpec = {
   pitch: 8.5,
   width: PANEL_WIDTH,
-  length: ROW_LENGTH,
   hubHeight: 3.6,
   maxTiltDeg: 55,
 };
@@ -30,21 +34,22 @@ function buildRows(): PanelRow[] {
   ] as const) {
     for (let i = 0; i < ROWS_PER_BLOCK; i++) {
       const id = `${block}-${String(i + 1).padStart(2, '0')}`;
-      rows.push({
+      const setup = {
         id,
-        name: `Panel row ${id}`,
-        center: { x: FIRST_ROW_X + i * tracker.pitch, z },
-        moduleCount: MODULES_PER_ROW,
-        ratedKw: MODULES_PER_ROW * MODULE_KW,
-        // One row is deliberately weak, so there is a fault to find.
-        health: id === 'S-08' ? 0.63 : 0.95 + 0.05 * hash01(id),
-      });
+        x: FIRST_ROW_X + i * tracker.pitch,
+        z,
+        height: tracker.hubHeight,
+        bays: USUAL_BAYS,
+        tilt: 'sun' as const,
+      };
+      // One row is deliberately weak, so there is a fault to find.
+      rows.push(toRow(setup, id === 'S-08' ? 0.63 : 0.95 + 0.05 * hash01(id)));
     }
   }
   return rows;
 }
 
-const zones: CropZone[] = [
+const zoneList: Omit<CropZone, 'strips'>[] = [
   {
     id: 'Z1',
     name: 'Lettuce, under panels',
@@ -159,6 +164,8 @@ const zones: CropZone[] = [
   },
 ];
 
+const zones: CropZone[] = zoneList.map((z) => ({ ...z, strips: [z.bounds] }));
+
 const probe = (
   zoneId: string,
   name: string,
@@ -219,6 +226,8 @@ const sensors: SensorNode[] = [
 
 export const DEMO_ID = 'demo';
 
+const boundary = { minX: -84, maxX: 82, minZ: -55, maxZ: 55 };
+
 const demo: SiteLayout = {
   site: {
     id: DEMO_ID,
@@ -226,7 +235,8 @@ const demo: SiteLayout = {
     // Farmland near Carmona, southern Spain. The farm itself is fictional.
     origin: { lat: 37.47, lng: -5.72 },
     timeZone: 'Europe/Madrid',
-    boundary: { minX: -84, maxX: 82, minZ: -55, maxZ: 55 },
+    boundary,
+    outline: rectCorners(boundary),
     road: { minX: -84, maxX: 82, minZ: -3, maxZ: 3 },
     yard: { minX: 43.5, maxX: 77.5, minZ: 9, maxZ: 35 },
   },
@@ -240,7 +250,15 @@ const demo: SiteLayout = {
  * The layout for one field. To show a real farm with its own shape, return the same
  * `SiteLayout` form from your own source here.
  */
-export function layoutFor(id: string, fields: FieldSpec[]): SiteLayout {
+export function layoutFor(
+  id: string,
+  fields: FieldSpec[],
+  demoDesign: Design = {},
+  climate?: Climate,
+): SiteLayout {
   const spec = fields.find((f) => f.id === id);
-  return spec ? buildField(spec) : demo;
+  return spec ? buildField(spec, climate) : withDesign(demo, demoDesign, climate);
 }
+
+/** Where the demo field is, for its weather. */
+export const DEMO_ORIGIN = demo.site.origin;

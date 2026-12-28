@@ -16,11 +16,13 @@ export function seededRandom(seed: number): () => number {
 
 const FIELD_COLORS = ['#b9ab6c', '#8a9f58', '#97a566', '#9a7d58', '#a9b577', '#7f9553', '#c0b07c'];
 
-let painted: { layout: SiteLayout; canvas: HTMLCanvasElement } | null = null;
+let painted: { key: string; canvas: HTMLCanvasElement } | null = null;
 
 /** Aerial picture of the neighbouring fields. North is at the top. Shared by both views. */
 export function paintCountryside(layout: SiteLayout): HTMLCanvasElement {
-  if (painted?.layout === layout) return painted.canvas;
+  const { origin, boundary, yard } = layout.site;
+  const key = JSON.stringify([origin, boundary]);
+  if (painted?.key === key) return painted.canvas;
   const px = 2048;
   const scale = px / COUNTRYSIDE_SIZE;
   const canvas = document.createElement('canvas');
@@ -28,7 +30,7 @@ export function paintCountryside(layout: SiteLayout): HTMLCanvasElement {
   canvas.height = px;
   const ctx = canvas.getContext('2d')!;
   // Neighbouring fields differ from place to place, but never between visits.
-  const { lat, lng } = layout.site.origin;
+  const { lat, lng } = origin;
   const rnd = seededRandom(Math.round(lat * 1000 + lng * 100));
 
   ctx.fillStyle = '#8fa062';
@@ -83,7 +85,8 @@ export function paintCountryside(layout: SiteLayout): HTMLCanvasElement {
 
   // The farm's own grassland and the lane that leads to it.
   ctx.fillStyle = '#93a666';
-  const { minX, maxX, minZ, maxZ } = layout.site.boundary;
+  const { minX, minZ, maxZ } = boundary;
+  const maxX = Math.max(boundary.maxX, yard.maxX);
   const half = COUNTRYSIDE_SIZE / 2;
   ctx.fillRect(
     (half + minX - 16) * scale,
@@ -100,6 +103,6 @@ export function paintCountryside(layout: SiteLayout): HTMLCanvasElement {
     ctx.fillRect(rnd() * px, rnd() * px, 2, 2);
   }
 
-  painted = { layout, canvas };
+  painted = { key, canvas };
   return canvas;
 }

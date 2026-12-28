@@ -2,7 +2,14 @@ import * as THREE from 'three';
 import { CROPS } from '../../data/crops';
 import { seededRandom } from '../../maps/groundPainter';
 import { COLORS } from '../../maps/layerSync';
-import type { CropKind, CropZone, SiteLayout, ZoneGrowth } from '../../types/platform';
+import { borderOf, rectsTouch } from '../../geo/shapes';
+import type {
+  CropKind,
+  CropZone,
+  GroundRect,
+  SiteLayout,
+  ZoneGrowth,
+} from '../../types/platform';
 import type { SceneAssets } from '../assets';
 import { HIDDEN, LodField, type Viewpoint } from '../LodField';
 import type { MaterialSet } from '../materials';
@@ -60,13 +67,12 @@ const PROFILE: [x: number, height: number, shade: number][] = [
 ];
 
 /** Long raised beds, a little uneven, with a damp dark stripe under every drip line. */
-function buildBeds(zone: CropZone, beds: number): THREE.BufferGeometry {
-  const { minX, maxX, minZ, maxZ } = zone.bounds;
+function buildBeds(strip: GroundRect, lines: number[], beds: number): THREE.BufferGeometry {
+  const { minX, maxX, minZ, maxZ } = strip;
   const pitch = (maxX - minX) / beds;
   const depth = maxZ - minZ;
   const steps = Math.round(depth / 0.9);
-  const { lines } = PLANTING[zone.plant];
-  const rnd = seededRandom(zone.id.length * 31 + Math.round(minX) + 500);
+  const rnd = seededRandom(Math.round(minX) + 562);
   const across: [number, number, number][] = [];
   for (let b = 0; b < beds; b++) {
     for (const [x, h, s] of PROFILE) across.push([(b + x) * pitch, h, s]);
@@ -110,6 +116,9 @@ function buildBeds(zone: CropZone, beds: number): THREE.BufferGeometry {
   return g;
 }
 
+const bedsIn = (strip: GroundRect): number =>
+  Math.max(1, Math.round((strip.maxX - strip.minX) / BED_SPACING));
+
 interface ZoneMeshes {
   zone: CropZone;
   plants: LodField;
@@ -119,6 +128,8 @@ interface ZoneMeshes {
   fullSize: Float32Array;
   /** How far each plant runs ahead of its neighbours or behind them, from -1 to 1. */
   vigour: Float32Array;
+  /** 1 for plants that make room for a post or a sensor. */
+  blocked: Uint8Array;
   tint: THREE.Color;
   shown: string;
   grown: string;
@@ -133,69 +144,66 @@ export class CropZoneBuilder {
   private readonly extras: LodField[] = [];
   private readonly plantGroup = new THREE.Group();
   private readonly marker = new THREE.Group();
+  private readonly markerBar = new THREE.BoxGeometry(1, 0.3, 1);
+  private readonly markerMaterial = new THREE.MeshBasicMaterial({
+    color: COLORS.select,
+    toneMapped: false,
+  });
 
   constructor(
-    private readonly layout: SiteLayout,
+    private layout: SiteLayout,
     private readonly assets: SceneAssets,
     private readonly materials: MaterialSet,
   ) {
     const soil = materials.ground('soil', 1.1);
     for (const zone of layout.zones) this.addZone(zone, soil);
 
-    const gold = new THREE.MeshBasicMaterial({ color: COLORS.select, toneMapped: false });
-    for (let i = 0; i < 4; i++) {
-      this.marker.add(new THREE.Mesh(new THREE.BoxGeometry(1, 0.3, 1), gold));
-    }
-    this.marker.visible = false;
+    this.clearPosts();
     this.group.add(this.plantGroup, this.marker);
   }
 
   private addZone(zone: CropZone, soil: THREE.Material): void {
-    const { minX, maxX, minZ, maxZ } = zone.bounds;
-    const width = maxX - minX;
-    const depth = maxZ - minZ;
-    const beds = Math.round(width / BED_SPACING);
-    const pitch = width / beds;
+    for (const strip of zone.strips) {
+      const { minX, maxX, minZ, maxZ } = strip;
+      const ground = new THREE.Mesh(
+        buildBeds(strip, PLANTING[zone.plant].lines, bedsIn(strip)),
+        soil,
+      );
+      ground.receiveShadow = true;
+      this.group.add(ground);
 
-    const ground = new THREE.Mesh(buildBeds(zone, beds), soil);
-    ground.receiveShadow = true;
-    this.group.add(ground);
-
-    const target = new THREE.Mesh(
-      new THREE.PlaneGeometry(width, depth).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ visible: false }),
-    );
-    target.position.set((minX + maxX) / 2, BED_HEIGHT, (minZ + maxZ) / 2);
-    target.userData.zoneId = zone.id;
-    this.pickTargets.push(target);
-    this.group.add(target);
-
-    this.addPlants(zone, beds, pitch);
-    this.addWatering(zone, beds, pitch);
+      const target = new THREE.Mesh(
+        new THREE.PlaneGeometry(maxX - minX, maxZ - minZ).rotateX(-Math.PI / 2),
+        new THREE.MeshBasicMaterial({ visible: false }),
+      );
+      target.position.set((minX + maxX) / 2, BED_HEIGHT, (minZ + maxZ) / 2);
+      target.userData.zoneId = zone.id;
+      this.pickTargets.push(target);
+      this.group.add(target);
+    }
+    this.addPlants(zone);
+    this.addWatering(zone);
   }
 
-  private addPlants(zone: CropZone, beds: number, pitch: number): void {
-    const { minX, minZ, maxZ } = zone.bounds;
+  private addPlants(zone: CropZone): void {
     const { lines, spacing, size, detail } = PLANTING[zone.plant];
-    const blocked = this.obstacles();
     const rnd = seededRandom(zone.id.charCodeAt(1) * 97);
-    const perLine = Math.floor((maxZ - minZ - 1.6) / spacing);
     const matrices: THREE.Matrix4[] = [];
     const colors: THREE.Color[] = [];
     const vigour: number[] = [];
     const turn = new THREE.Quaternion();
     const lean = new THREE.Euler();
-    for (let b = 0; b < beds; b++) {
+    const plantBed = ({ minX, maxX, minZ, maxZ }: GroundRect, b: number, pitch: number) => {
+      const perLine = Math.floor((maxZ - minZ - 1.6) / spacing);
       for (const [l, line] of lines.entries()) {
         for (let i = 0; i < perLine; i++) {
-          const x = minX + (b + 0.5) * pitch + line + (rnd() - 0.5) * 0.06;
+          const x = Math.min(maxX, minX + (b + 0.5) * pitch + line + (rnd() - 0.5) * 0.06);
           // Neighbouring lines are planted in a zigzag.
           const z = minZ + 0.8 + (i + 0.5 + (l % 2) * 0.5) * spacing + (rnd() - 0.5) * 0.08;
           const s = size * (0.78 + rnd() * 0.4);
           lean.set((rnd() - 0.5) * 0.14, rnd() * 6.283, (rnd() - 0.5) * 0.14);
           const tone = 0.84 + rnd() * 0.32;
           const warm = (rnd() - 0.5) * 0.12;
-          if (blocked(x, z)) continue;
           matrices.push(
             new THREE.Matrix4().compose(
               new THREE.Vector3(x, BED_HEIGHT - 0.012, z),
@@ -207,6 +215,10 @@ export class CropZoneBuilder {
           vigour.push(rnd() * 2 - 1);
         }
       }
+    };
+    for (const strip of zone.strips) {
+      const beds = bedsIn(strip);
+      for (let b = 0; b < beds; b++) plantBed(strip, b, (strip.maxX - strip.minX) / beds);
     }
     const tint = new THREE.Color(zone.color);
     const leaf = this.materials.leaf(tint);
@@ -244,6 +256,7 @@ export class CropZoneBuilder {
       canes,
       fullSize: plants.snapshot(),
       vigour: Float32Array.from(vigour),
+      blocked: new Uint8Array(matrices.length),
       tint,
       shown: zone.color,
       grown: '',
@@ -261,12 +274,12 @@ export class CropZoneBuilder {
       changed = true;
       if (entry.canes) entry.canes.group.visible = standing;
 
-      const { plants, fullSize, vigour } = entry;
+      const { plants, fullSize, vigour, blocked } = entry;
       const bean = entry.zone.plant === 'bean';
       const { bearsFrom } = CROPS[entry.zone.plant];
       const sproutUntil = bean ? BEAN_SPROUT_UNTIL : STAGES[0].until;
       for (let i = 0; i < plants.count; i++) {
-        if (!standing) {
+        if (!standing || blocked[i]) {
           plants.setStage(i, HIDDEN, fullSize, 0);
           continue;
         }
@@ -282,25 +295,28 @@ export class CropZoneBuilder {
   }
 
   /** Black drip lines along the beds, fed by a header pipe at the road end. */
-  private addWatering(zone: CropZone, beds: number, pitch: number): void {
-    const { minX, minZ, maxZ } = zone.bounds;
+  private addWatering(zone: CropZone): void {
     const drip = this.assets.models.get('drip')!;
     const pipe = this.assets.models.get('header')!;
     const tubes: THREE.Matrix4[] = [];
     const lines = PLANTING[zone.plant].lines.length > 1 ? [-0.16, 0.16] : [0.14];
-    for (let b = 0; b < beds; b++) {
-      for (const line of lines) {
-        const x = minX + (b + 0.5) * pitch + line;
-        for (let z = minZ + 1.2; z < maxZ - 0.9; z++) {
-          tubes.push(new THREE.Matrix4().makeTranslation(x, BED_HEIGHT + 0.004, z));
+    const headers: THREE.Matrix4[] = [];
+    for (const { minX, maxX, minZ, maxZ } of zone.strips) {
+      const beds = bedsIn({ minX, maxX, minZ, maxZ });
+      const pitch = (maxX - minX) / beds;
+      for (let b = 0; b < beds; b++) {
+        for (const line of lines) {
+          const x = minX + (b + 0.5) * pitch + line;
+          for (let z = minZ + 1.2; z < maxZ - 0.9; z++) {
+            tubes.push(new THREE.Matrix4().makeTranslation(x, BED_HEIGHT + 0.004, z));
+          }
         }
       }
-    }
-    // The header runs along whichever end of the beds is nearer the road in the middle.
-    const roadEnd = Math.abs(minZ) < Math.abs(maxZ) ? minZ - 0.12 : maxZ + 0.12;
-    const headers: THREE.Matrix4[] = [];
-    for (let x = minX + 1; x < zone.bounds.maxX; x += 2) {
-      headers.push(new THREE.Matrix4().makeTranslation(x, 0.02, roadEnd));
+      // The header runs along whichever end of the beds is nearer the road in the middle.
+      const roadEnd = Math.abs(minZ) < Math.abs(maxZ) ? minZ - 0.12 : maxZ + 0.12;
+      for (let x = minX + 1; x < maxX; x += 2) {
+        headers.push(new THREE.Matrix4().makeTranslation(x, 0.02, roadEnd));
+      }
     }
     const near = (model: typeof drip, until: number, at: THREE.Matrix4[]) =>
       new LodField([{ geometry: model.geometry, material: this.materials.for(model), until }], at);
@@ -310,14 +326,37 @@ export class CropZoneBuilder {
     }
   }
 
+  /** Moves the free spots in the beds along with the posts. */
+  setRows(layout: SiteLayout): void {
+    this.layout = layout;
+    this.clearPosts();
+  }
+
   /** Nothing is planted where a post or a sensor stands. */
-  private obstacles(): (x: number, z: number) => boolean {
-    const { rows, sensors, tracker } = this.layout;
-    const spots = sensors.map((s) => [s.position.x, s.position.z, 0.62]);
-    for (const { center } of rows) {
-      for (const along of postOffsets(tracker.length)) spots.push([center.x, center.z + along, 0.4]);
+  private clearPosts(): void {
+    const { rows, sensors } = this.layout;
+    const spots: [x: number, z: number, reach: number][] = sensors.map(({ position: p }) => [p.x, p.z, 0.62]);
+    for (const { center, bays } of rows) {
+      for (const along of postOffsets(bays)) spots.push([center.x, center.z + along, 0.4]);
     }
-    return (x, z) => spots.some(([sx, sz, r]) => (x - sx) ** 2 + (z - sz) ** 2 < r * r);
+    for (const entry of this.zones) {
+      const { zone, canes, fullSize, blocked } = entry;
+      const near = spots.filter(([x, z]) =>
+        zone.strips.some((s) => rectsTouch(s, { minX: x - 1, maxX: x + 1, minZ: z - 1, maxZ: z + 1 })),
+      );
+      let changed = false;
+      for (let i = 0; i < blocked.length; i++) {
+        const x = fullSize[i * 16 + 12];
+        const z = fullSize[i * 16 + 14];
+        const now = near.some(([sx, sz, r]) => (x - sx) ** 2 + (z - sz) ** 2 < r * r) ? 1 : 0;
+        if (now === blocked[i]) continue;
+        blocked[i] = now;
+        changed = true;
+        canes?.setStage(i, now ? HIDDEN : 0, fullSize, 1);
+      }
+      // The next reading then sets every plant again.
+      if (changed) entry.grown = '';
+    }
   }
 
   update(view: Viewpoint): void {
@@ -348,21 +387,15 @@ export class CropZoneBuilder {
   }
 
   setSelected(id: string | null): void {
-    const entry = this.zones.find((z) => z.zone.id === id);
-    this.marker.visible = !!entry;
-    if (!entry) return;
-    const { minX, maxX, minZ, maxZ } = entry.zone.bounds;
+    this.marker.clear();
+    const zone = this.zones.find((z) => z.zone.id === id)?.zone;
+    if (!zone) return;
     const t = 0.3;
-    const [north, south, west, east] = this.marker.children;
-    const cx = (minX + maxX) / 2;
-    const cz = (minZ + maxZ) / 2;
-    north.position.set(cx, 0.2, minZ - t);
-    south.position.set(cx, 0.2, maxZ + t);
-    north.scale.set(maxX - minX + t * 3, 1, t);
-    south.scale.copy(north.scale);
-    west.position.set(minX - t, 0.2, cz);
-    east.position.set(maxX + t, 0.2, cz);
-    west.scale.set(t, 1, maxZ - minZ + t * 3);
-    east.scale.copy(west.scale);
+    for (const [a, b] of borderOf(zone.strips)) {
+      const bar = new THREE.Mesh(this.markerBar, this.markerMaterial);
+      bar.position.set((a.x + b.x) / 2, 0.2, (a.z + b.z) / 2);
+      bar.scale.set(Math.abs(a.x - b.x) + t, 1, Math.abs(a.z - b.z) + t);
+      this.marker.add(bar);
+    }
   }
 }

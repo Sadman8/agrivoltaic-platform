@@ -1,4 +1,5 @@
-import { useEffect, useMemo, type ReactNode } from 'react';
+import { useEffect, useMemo } from 'react';
+import { openSpot, spotOf } from '../data/cropLight';
 import { adviceFor } from '../data/growthAdvice';
 import {
   bestPlanting,
@@ -11,39 +12,16 @@ import {
 } from '../data/growthModel';
 import { groundToLngLat } from '../geo/projection';
 import { dailyLight } from '../geo/shadeModel';
+import { rectArea } from '../geo/shapes';
 import { siteClock } from '../geo/sunPosition';
-import { STATUS_COLORS } from '../maps/layerSync';
 import { usePlatformStore } from '../store/usePlatformStore';
-import type { CropZone, PanelRow, SensorNode, Status, TelemetryFrame } from '../types/platform';
+import type { CropZone, SensorNode, Status, TelemetryFrame } from '../types/platform';
 import { PlantingSelect } from './PlantingSelect';
+import { Readings, StatusLine } from './Readings';
+import { RowEditor } from './RowEditor';
 import { SeasonShape } from './SeasonShape';
 
 const useLayout = () => usePlatformStore((s) => s.layout);
-
-function StatusLine({ status, children }: { status: Status; children: ReactNode }) {
-  return (
-    <p className="flex items-start gap-2">
-      <span
-        className="mt-1.5 size-2.5 shrink-0 rounded-full"
-        style={{ background: STATUS_COLORS[status] }}
-      />
-      {children}
-    </p>
-  );
-}
-
-function Readings({ rows }: { rows: [string, string][] }) {
-  return (
-    <dl className="divide-y divide-line">
-      {rows.map(([label, value]) => (
-        <div key={label} className="flex justify-between gap-4 py-1.5">
-          <dt className="text-slate">{label}</dt>
-          <dd className="text-right font-medium tabular-nums">{value}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
 
 /** A value on a scale, with the range the crop likes marked in green. */
 function RangeBar(props: {
@@ -79,50 +57,19 @@ function RangeBar(props: {
   );
 }
 
-function tiltText(deg: number): string {
-  if (Math.abs(deg) < 1) return 'Flat';
-  return `${Math.abs(deg).toFixed(0)}° to the ${deg > 0 ? 'east' : 'west'}`;
-}
-
-function RowDetails({ row, frame }: { row: PanelRow; frame: TelemetryFrame }) {
-  const layout = useLayout();
-  const weak = row.health < 0.85;
-  return (
-    <>
-      <StatusLine status={weak ? 'warning' : 'nominal'}>
-        {weak
-          ? `Making about ${Math.round((1 - row.health) * 100)}% less power than it should. Check the wiring and clean the glass on this row.`
-          : 'Making the power it should.'}
-      </StatusLine>
-      <Readings
-        rows={[
-          ['Power now', `${frame.rowKw[row.id].toFixed(1)} kW`],
-          ['Most it can make', `${row.ratedKw.toFixed(1)} kW`],
-          ['Panels in this row', String(row.moduleCount)],
-          ['Panel tilt', tiltText(frame.trackerAngleDeg)],
-          ['Height above ground', `${layout.tracker.hubHeight} m`],
-        ]}
-      />
-    </>
-  );
-}
-
 /** Where the crop is between planting and harvest, and whether it gets what it needs. */
 function Growth({ zone, frame, date }: { zone: CropZone; frame: TelemetryFrame; date: string }) {
   const layout = useLayout();
   const setPlantingDay = usePlatformStore((s) => s.setPlantingDay);
-  const place = useMemo(
-    () => ({ origin: layout.site.origin, tracker: layout.tracker }),
-    [layout.site.origin, layout.tracker],
-  );
+  const spot = spotOf(layout, zone);
   const { growth } = frame.zones[zone.id];
   const today = dayNumber(date);
-  const season = seasonOn(zone, today, place);
-  const advice = adviceFor(zone.plant, zone.underPanels, season, place);
+  const season = seasonOn(zone, today, spot);
+  const advice = adviceFor(zone, season, layout);
   const nextPlanting = yearlyDay(zone.planted, new Date(season.planted * 86_400_000).getUTCFullYear() + 1);
   const span = season.end - season.planted;
   const at = Math.min(1, (today - season.planted + 0.5) / span);
-  const open = harvestOf(growSeason(zone.plant, false, season.planted, place));
+  const open = harvestOf(growSeason(zone.plant, openSpot(spot), season.planted));
 
   return (
     <>
@@ -162,7 +109,7 @@ function Growth({ zone, frame, date }: { zone: CropZone; frame: TelemetryFrame; 
         )}
       </div>
       <StatusLine status={advice.status}>{advice.text}</StatusLine>
-      {zone.underPanels && open > 0 && season.ready !== null && (
+      {spot.covered > 0 && open > 0 && season.ready !== null && (
         <Readings
           rows={[['Harvest compared with open field', `${Math.round((harvestOf(season) / open) * 100)}%`]]}
         />
@@ -172,7 +119,7 @@ function Growth({ zone, frame, date }: { zone: CropZone; frame: TelemetryFrame; 
         <PlantingSelect
           label={`Planting day for ${zone.crop.toLowerCase()}`}
           value={zone.plantedAtBest ? '' : zone.planted}
-          best={bestPlanting(zone.plant, place)}
+          best={bestPlanting(zone.plant, spot)}
           onChange={(day) => setPlantingDay(zone.planting, day)}
           className="min-w-0 rounded border border-line bg-white px-2 py-1.5"
         />
@@ -188,7 +135,7 @@ function ZoneDetails({ zone, frame }: { zone: CropZone; frame: TelemetryFrame })
   const reading = frame.zones[zone.id];
   const share = light.zoneShare[zone.id];
   const mol = light.openMol * share;
-  const { minX, maxX, minZ, maxZ } = zone.bounds;
+  const area = Math.round(zone.strips.reduce((sum, s) => sum + rectArea(s), 0));
   const [low, high] = zone.moistureRange;
 
   const water = !reading.growth.standing
@@ -225,7 +172,7 @@ function ZoneDetails({ zone, frame }: { zone: CropZone; frame: TelemetryFrame })
           ['Share of open-field light', `${Math.round(share * 100)}%`],
           ['Light right now', `${Math.round(reading.par).toLocaleString('en')} µmol/m²/s`],
           ['Plant health (NDVI)', reading.growth.ndvi.toFixed(2)],
-          ['Area', `${((maxX - minX) * (maxZ - minZ)).toLocaleString('en')} m²`],
+          ['Area', `${area.toLocaleString('en')} m²`],
         ]}
       />
     </>
@@ -257,7 +204,8 @@ function SensorDetails({ sensor, frame }: { sensor: SensorNode; frame: Telemetry
 }
 
 export function InspectorDrawer() {
-  const { layout, selectedEntity, telemetry, clearSelection, focusSelection } = usePlatformStore();
+  const { layout, selectedEntity, telemetry, tool, walking, clearSelection, focusSelection } =
+    usePlatformStore();
   const { type, id } = selectedEntity;
 
   useEffect(() => {
@@ -268,10 +216,11 @@ export function InspectorDrawer() {
     return () => window.removeEventListener('keydown', onKey);
   }, [clearSelection]);
 
+  if (tool || walking) return null;
   if (!type || !telemetry) {
     return (
       <p className="pointer-events-none absolute top-3 right-3 hidden max-w-64 rounded-md bg-paper/95 px-3 py-2 text-sm shadow-panel md:block">
-        Click a panel row, a crop or a sensor to see its readings.
+        Click a crop or a sensor to see its readings. Click a panel row to change it.
       </p>
     );
   }
@@ -285,7 +234,7 @@ export function InspectorDrawer() {
   return (
     <aside
       aria-label="Details"
-      className="absolute inset-x-3 bottom-3 max-h-[70%] overflow-y-auto rounded-md bg-paper shadow-panel md:inset-x-auto md:top-3 md:right-3 md:bottom-auto md:max-h-[calc(100%-1.5rem)] md:w-80"
+      className="fixed inset-x-2 bottom-2 z-10 max-h-[58dvh] overflow-y-auto rounded-md bg-paper shadow-panel md:absolute md:inset-x-auto md:top-3 md:right-3 md:bottom-auto md:z-auto md:max-h-[calc(100%-1.5rem)] md:w-80"
     >
       <header className="flex items-start justify-between gap-3 px-4 pt-3">
         <h2 className="font-condensed text-2xl leading-tight font-semibold">{item.name}</h2>
@@ -301,7 +250,7 @@ export function InspectorDrawer() {
         </button>
       </header>
       <div className="space-y-3 px-4 pt-2 pb-4">
-        {row && <RowDetails row={row} frame={telemetry} />}
+        {row && <RowEditor row={row} frame={telemetry} />}
         {zone && <ZoneDetails zone={zone} frame={telemetry} />}
         {sensor && <SensorDetails sensor={sensor} frame={telemetry} />}
         <button

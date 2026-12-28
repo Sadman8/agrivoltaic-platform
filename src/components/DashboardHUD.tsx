@@ -1,3 +1,4 @@
+import { spotOf } from '../data/cropLight';
 import { concernFor, dayNumber, seasonOn } from '../data/growthModel';
 import { siteClock } from '../geo/sunPosition';
 import { usePlatformStore } from '../store/usePlatformStore';
@@ -28,8 +29,7 @@ export function DashboardHUD() {
   const growing = layout.zones.filter((z) => t.zones[z.id].growth.standing);
   const dry = growing.filter((z) => t.zones[z.id].moisturePct < z.moistureRange[0]).length;
   const today = dayNumber(siteClock(t.time, layout.site.timeZone).date);
-  const place = { origin: layout.site.origin, tracker: layout.tracker };
-  const dark = growing.filter((z) => concernFor(z.plant, seasonOn(z, today, place)) === 'dark').length;
+  const dark = growing.filter((z) => concernFor(z.plant, seasonOn(z, today, spotOf(layout, z))) === 'dark').length;
 
   return (
     <dl className="grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4">

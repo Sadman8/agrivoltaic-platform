@@ -1,32 +1,199 @@
 import { irradianceAt, PAR_PER_WATT } from '../data/weather';
-import type { GroundRect, SiteLayout, TrackerSpec } from '../types/platform';
+import type { GroundRect, PanelRow, SiteLayout, TrackerSpec } from '../types/platform';
+import { isInside, rectArea } from './shapes';
 import { siteTimeToIso, sunAt, type SunState } from './sunPosition';
 
 const DEG = Math.PI / 180;
 
-/** Share of the open sky's diffuse light that still reaches the ground between the rows. */
-export const SKY_VIEW_UNDER_PANELS = 0.68;
+/** Below this height the sun gives too little direct light to cast useful shade, in degrees. */
+export const LOW_SUN_DEG = 3;
+
+/**
+ * Share of sky light that a panel keeps from the ground below. It is less than 1 because some
+ * light gets under the panels after bouncing off the ground and the rows next to it.
+ */
+const SKY_BLOCK = 0.59;
+/** Panels further away than this hide next to nothing of the sky, in metres. */
+const SKY_REACH = 30;
+
+export interface Neighbours {
+  /** Metres to the nearest row beside this one, from middle to middle. */
+  gap: number;
+  /** Place in the list of the nearest row on each side, or -1. */
+  east: number;
+  west: number;
+}
+
+const found = new WeakMap<PanelRow[], Neighbours[]>();
+
+/** Finds which rows stand beside each other. Rows on the other side of the track do not count. */
+export function neighboursOf(rows: PanelRow[]): Neighbours[] {
+  const known = found.get(rows);
+  if (known) return known;
+  const list = rows.map((row, i) => {
+    let east = -1;
+    let west = -1;
+    let toEast = Infinity;
+    let toWest = Infinity;
+    rows.forEach((other, j) => {
+      if (i === j) return;
+      const apart = Math.abs(other.center.z - row.center.z);
+      if (apart > (other.length + row.length) / 2 - 1) return;
+      const dx = other.center.x - row.center.x;
+      if (dx > 0 && dx < toEast) [toEast, east] = [dx, j];
+      if (dx < 0 && -dx < toWest) [toWest, west] = [-dx, j];
+    });
+    return { gap: Math.min(toEast, toWest), east, west };
+  });
+  found.set(rows, list);
+  return list;
+}
 
 /**
  * Single-axis tracking around a north-south axis, with backtracking: when the sun is low the
  * rows flatten out so they stop shading each other. Radians, positive faces east.
  */
-export function trackerAngle(sun: SunState, tracker: TrackerSpec): number {
+export function trackerAngle(sun: SunState, gap: number, tracker: TrackerSpec): number {
   const { x, y } = sun.direction;
   if (y <= 0.02) return 0;
   let angle = Math.atan2(x, y);
-  const fit = (Math.abs(Math.cos(angle)) * tracker.pitch) / tracker.width;
+  const fit = (Math.abs(Math.cos(angle)) * gap) / tracker.width;
   if (fit < 1) angle -= Math.sign(angle) * Math.acos(fit);
   const max = tracker.maxTiltDeg * DEG;
   return Math.max(-max, Math.min(max, angle));
 }
 
-/** Share of the ground between rows that sits in panel shadow right now, from 0 to 1. */
-export function shadedFraction(sun: SunState, angle: number, tracker: TrackerSpec): number {
-  const { x, y } = sun.direction;
+/** The angle of every row at one moment, in the order of the list. */
+export function rowAngles(sun: SunState, rows: PanelRow[], tracker: TrackerSpec): number[] {
+  const beside = neighboursOf(rows);
+  return rows.map((row, i) =>
+    row.tilt === 'sun' ? trackerAngle(sun, beside[i].gap, tracker) : row.tilt * DEG,
+  );
+}
+
+/** Share of a row's glass that lies in the shade of the row next to it, from 0 to 1. */
+export function shadeFromNeighbour(
+  sun: SunState,
+  rows: PanelRow[],
+  angles: number[],
+  width: number,
+  i: number,
+): number {
+  const { x: sx, y: sy, z: sz } = sun.direction;
+  if (sy <= 0.02 || Math.abs(sx) < 0.05) return 0;
+  const { east, west } = neighboursOf(rows)[i];
+  const j = sx > 0 ? east : west;
+  if (j < 0) return 0;
+  // Seen from the sun, each row is a stripe. Work out how much of this stripe the other covers.
+  const half = (k: number) => (width / 2) * Math.abs(Math.cos(angles[k]) * sy + Math.sin(angles[k]) * sx);
+  const at = (k: number) => rows[k].center.x * sy - rows[k].height * sx;
+  const [hi, hj, ui, uj] = [half(i), half(j), at(i), at(j)];
+  const across = Math.min(ui + hi, uj + hj) - Math.max(ui - hi, uj - hj);
+  if (across < 0.01 || hi < 0.01) return 0;
+  const me = rows[i];
+  const other = rows[j];
+  const slide = ((other.center.x - me.center.x) * sz) / sx;
+  const z = other.center.z - slide;
+  const along =
+    Math.min(me.center.z + me.length / 2, z + other.length / 2) -
+    Math.max(me.center.z - me.length / 2, z - other.length / 2);
+  if (along <= 0) return 0;
+  return Math.min(1, across / (2 * hi)) * Math.min(1, along / me.length);
+}
+
+const COLUMN = 0.5;
+const columns = new Float64Array(2000);
+
+/** Share of some strips of ground that lies in panel shadow at one moment, from 0 to 1. */
+export function shadedShare(
+  strips: GroundRect[],
+  sun: SunState,
+  rows: PanelRow[],
+  angles: ArrayLike<number>,
+  width: number,
+): number {
+  const { x, y, z } = sun.direction;
   if (y <= 0.02) return 1;
-  const shadow = tracker.width * Math.abs(Math.cos(angle) + Math.sin(angle) * (x / y));
-  return Math.min(1, shadow / tracker.pitch);
+  const kx = x / y;
+  const kz = z / y;
+  let shaded = 0;
+  let total = 0;
+  for (const s of strips) {
+    const depth = s.maxZ - s.minZ;
+    const wide = s.maxX - s.minX;
+    const n = Math.min(columns.length, Math.max(1, Math.round(wide / COLUMN)));
+    const cell = wide / n;
+    columns.fill(0, 0, n);
+    let from = Infinity;
+    let to = -Infinity;
+    for (let r = 0; r < rows.length; r++) {
+      const row = rows[r];
+      const half = (width / 2) * Math.abs(Math.cos(angles[r]) + Math.sin(angles[r]) * kx);
+      const middle = row.center.x - row.height * kx;
+      const a = Math.max(middle - half, s.minX) - s.minX;
+      const b = Math.min(middle + half, s.maxX) - s.minX;
+      if (a >= b) continue;
+      const mid = row.center.z - row.height * kz;
+      const z0 = Math.max(mid - row.length / 2, s.minZ);
+      const z1 = Math.min(mid + row.length / 2, s.maxZ);
+      if (z0 >= z1) continue;
+      from = Math.min(from, z0);
+      to = Math.max(to, z1);
+      const part = (z1 - z0) / depth;
+      const last = Math.min(n - 1, Math.floor(b / cell));
+      for (let i = Math.floor(a / cell); i <= last; i++) {
+        columns[i] += (part * (Math.min(b, (i + 1) * cell) - Math.max(a, i * cell))) / cell;
+      }
+    }
+    // Where shadows lie over each other, the ground is not any darker.
+    const most = to > from ? (to - from) / depth : 0;
+    let sum = 0;
+    for (let i = 0; i < n; i++) sum += Math.min(most, columns[i]);
+    shaded += (sum / n) * wide * depth;
+    total += wide * depth;
+  }
+  return total ? shaded / total : 0;
+}
+
+/** Share of sky light that reaches one spot on the ground between and below the panels. */
+export function skyView(x: number, z: number, rows: PanelRow[], width: number): number {
+  let hidden = 0;
+  for (const { center, height, length } of rows) {
+    const dx = center.x - x;
+    if (Math.abs(dx) > SKY_REACH) continue;
+    const dz = center.z - z;
+    if (Math.abs(dz) > length / 2 + SKY_REACH) continue;
+    const sine = (d: number) => d / Math.hypot(d, height);
+    const acrossRow = (sine(dx + width / 2) - sine(dx - width / 2)) / 2;
+    const alongRow = (sine(dz + length / 2) - sine(dz - length / 2)) / 2;
+    hidden += acrossRow * alongRow;
+  }
+  return 1 - SKY_BLOCK * Math.min(1, hidden);
+}
+
+/** Average of `skyView` over some strips of ground. */
+export function meanSkyView(strips: GroundRect[], rows: PanelRow[], width: number): number {
+  if (!rows.length) return 1;
+  let sum = 0;
+  let total = 0;
+  for (const s of strips) {
+    const nx = Math.max(2, Math.round((s.maxX - s.minX) / 1.1));
+    const nz = Math.max(2, Math.round((s.maxZ - s.minZ) / 4));
+    let here = 0;
+    for (let i = 0; i < nx; i++) {
+      for (let j = 0; j < nz; j++) {
+        here += skyView(
+          s.minX + ((i + 0.5) / nx) * (s.maxX - s.minX),
+          s.minZ + ((j + 0.5) / nz) * (s.maxZ - s.minZ),
+          rows,
+          width,
+        );
+      }
+    }
+    sum += (here / (nx * nz)) * rectArea(s);
+    total += rectArea(s);
+  }
+  return total ? sum / total : 1;
 }
 
 export interface DailyLight {
@@ -34,7 +201,7 @@ export interface DailyLight {
   /** Grid size: `nx` cells west to east, `nz` cells north to south. */
   nx: number;
   nz: number;
-  /** Share of open-field light reaching each cell over the day, from 0 to 1. */
+  /** Share of open-field light reaching each cell over the day, from 0 to 1; -1 outside the field. */
   share: Float32Array;
   /** Average share per crop zone. */
   zoneShare: Record<string, number>;
@@ -45,6 +212,7 @@ export interface DailyLight {
 const CELL = 1;
 const STEP_MIN = 20;
 let cached: { date: string; layout: SiteLayout; value: DailyLight } | null = null;
+let sky: { rows: PanelRow[]; bounds: GroundRect; view: Float32Array } | null = null;
 
 /** Traces the sun across one whole day and adds up the light reaching every square metre. */
 export function dailyLight(date: string, layout: SiteLayout): DailyLight {
@@ -55,84 +223,77 @@ export function dailyLight(date: string, layout: SiteLayout): DailyLight {
   const nx = Math.round((b.maxX - b.minX) / CELL);
   const nz = Math.round((b.maxZ - b.minZ) / CELL);
   const direct = new Float32Array(nx * nz);
-
-  const rowX = [...new Set(rows.map((r) => r.center.x))].sort((p, q) => p - q);
-  const blockZ = [...new Set(rows.map((r) => r.center.z))];
-  const firstX = rowX[0];
-  const lastX = rowX[rowX.length - 1];
-  const halfW = tracker.width / 2;
-  const halfL = tracker.length / 2;
+  /** The last step in which a cell was in shadow, so overlapping shadows count once. */
+  const shadedAt = new Int16Array(nx * nz).fill(-1);
 
   let directSum = 0;
   let diffuseSum = 0;
 
   for (let min = 0; min < 1440; min += STEP_MIN) {
-    const iso = siteTimeToIso(date, min, site.timeZone);
-    const sun = sunAt(iso, site.origin);
-    const light = irradianceAt(date, min, sun);
+    const sun = sunAt(siteTimeToIso(date, min, site.timeZone), site.origin);
+    const light = irradianceAt(date, min, sun, site.climate);
     diffuseSum += light.diffuse;
-    if (sun.altitudeDeg < 3) {
+    if (sun.altitudeDeg < LOW_SUN_DEG) {
       // Too low for useful direct light; count it as diffuse.
       diffuseSum += light.direct;
       continue;
     }
     directSum += light.direct;
 
-    const angle = trackerAngle(sun, tracker);
-    const sinT = Math.sin(angle);
+    const angles = rowAngles(sun, rows, tracker);
     const kx = sun.direction.x / sun.direction.y;
     const kz = sun.direction.z / sun.direction.y;
-    const stretch = Math.cos(angle) + sinT * kx;
-
-    for (let ix = 0; ix < nx; ix++) {
-      // Follow the ray from this cell up towards the sun until it meets a row.
-      const atHub = b.minX + (ix + 0.5) * CELL + tracker.hubHeight * kx;
-      const i = Math.round((atHub - firstX) / tracker.pitch);
-      let inShadowColumn = false;
-      let shift = 0;
-      if (i >= 0 && i < rowX.length) {
-        const w = (atHub - rowX[i]) / stretch;
-        if (Math.abs(w) < halfW) {
-          inShadowColumn = true;
-          shift = (tracker.hubHeight - w * sinT) * kz;
-        }
+    const step = min / STEP_MIN;
+    rows.forEach((row, r) => {
+      // The shadow of a panel is a slanted rectangle on the ground.
+      const sinT = Math.sin(angles[r]);
+      const stretch = Math.cos(angles[r]) + sinT * kx;
+      const half = (tracker.width / 2) * Math.abs(stretch);
+      if (half < 0.01) return;
+      const middle = row.center.x - row.height * kx;
+      const i0 = Math.max(0, Math.ceil((middle - half - b.minX) / CELL - 0.5));
+      const i1 = Math.min(nx - 1, Math.floor((middle + half - b.minX) / CELL - 0.5));
+      for (let ix = i0; ix <= i1; ix++) {
+        const across = (b.minX + (ix + 0.5) * CELL - middle) / stretch;
+        const z = row.center.z - (row.height - across * sinT) * kz;
+        const j0 = Math.max(0, Math.ceil((z - row.length / 2 - b.minZ) / CELL - 0.5));
+        const j1 = Math.min(nz - 1, Math.floor((z + row.length / 2 - b.minZ) / CELL - 0.5));
+        for (let iz = j0; iz <= j1; iz++) shadedAt[iz * nx + ix] = step;
       }
-      for (let iz = 0; iz < nz; iz++) {
-        let lit = true;
-        if (inShadowColumn) {
-          const z = b.minZ + (iz + 0.5) * CELL + shift;
-          for (const cz of blockZ) if (Math.abs(z - cz) < halfL) lit = false;
-        }
-        if (lit) direct[iz * nx + ix] += light.direct;
+    });
+    for (let i = 0; i < direct.length; i++) if (shadedAt[i] !== step) direct[i] += light.direct;
+  }
+
+  if (sky?.rows !== rows || sky.view.length !== nx * nz) {
+    const view = new Float32Array(nx * nz);
+    for (let iz = 0; iz < nz; iz++) {
+      for (let ix = 0; ix < nx; ix++) {
+        const x = b.minX + (ix + 0.5) * CELL;
+        const z = b.minZ + (iz + 0.5) * CELL;
+        view[iz * nx + ix] = isInside(site.outline, x, z) ? skyView(x, z, rows, tracker.width) : -1;
       }
     }
+    sky = { rows, bounds: b, view };
   }
 
   const total = directSum + diffuseSum || 1;
   const share = new Float32Array(nx * nz);
-  for (let iz = 0; iz < nz; iz++) {
-    for (let ix = 0; ix < nx; ix++) {
-      const x = b.minX + (ix + 0.5) * CELL;
-      const z = b.minZ + (iz + 0.5) * CELL;
-      const covered =
-        x > firstX - tracker.pitch / 2 &&
-        x < lastX + tracker.pitch / 2 &&
-        blockZ.some((cz) => Math.abs(z - cz) < halfL);
-      const sky = covered ? SKY_VIEW_UNDER_PANELS : 1;
-      share[iz * nx + ix] = (direct[iz * nx + ix] + diffuseSum * sky) / total;
-    }
+  for (let i = 0; i < share.length; i++) {
+    share[i] = sky.view[i] < 0 ? -1 : (direct[i] + diffuseSum * sky.view[i]) / total;
   }
 
   const zoneShare: Record<string, number> = {};
   for (const zone of zones) {
     let sum = 0;
     let n = 0;
-    for (let z = zone.bounds.minZ + 0.5; z < zone.bounds.maxZ; z += CELL) {
-      for (let x = zone.bounds.minX + 0.5; x < zone.bounds.maxX; x += CELL) {
-        const ix = Math.floor((x - b.minX) / CELL);
-        const iz = Math.floor((z - b.minZ) / CELL);
-        sum += share[iz * nx + ix];
-        n++;
+    for (const s of zone.strips) {
+      for (let z = s.minZ + 0.5; z < s.maxZ; z += CELL) {
+        for (let x = s.minX + 0.5; x < s.maxX; x += CELL) {
+          const ix = Math.floor((x - b.minX) / CELL);
+          const iz = Math.floor((z - b.minZ) / CELL);
+          sum += Math.max(0, share[iz * nx + ix]);
+          n++;
+        }
       }
     }
     zoneShare[zone.id] = sum / n;

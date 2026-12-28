@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { usePlatformStore } from '../store/usePlatformStore';
+import { dragRow } from '../data/rowEdits';
 import { loadAssets } from './assets';
 import { SceneManager } from './SceneManager';
 
@@ -17,10 +18,17 @@ export function Scene3DView() {
     const start = async () => {
       const assets = await loadAssets();
       if (cancelled) return;
-      scene = new SceneManager(host.current!, store.getState().layout, assets, (hit) => {
-        if (hit) store.getState().selectEntity(hit.type, hit.id);
-        else store.getState().clearSelection();
-      });
+      scene = new SceneManager(
+        host.current!,
+        store.getState().layout,
+        assets,
+        (hit) => {
+          if (hit) store.getState().selectEntity(hit.type, hit.id);
+          else store.getState().clearSelection();
+        },
+        dragRow,
+        () => store.getState().setWalking(false),
+      );
       const view = scene;
 
       const s = store.getState();
@@ -34,12 +42,14 @@ export function Scene3DView() {
         // A different field gets a new scene; this one is about to go.
         if (now.revision !== s.revision) return;
         view.setSteadySky(now.playing && now.timeline === 'season');
+        if (now.layout !== before.layout) view.setLayout(now.layout);
         if (now.activeDateTime !== before.activeDateTime) view.setTime(now.activeDateTime);
         if (now.layers !== before.layers) view.setLayers(now.layers);
         if (now.cropTint !== before.cropTint) view.setCropTint(now.cropTint);
         if (now.telemetry && now.telemetry !== before.telemetry) view.setTelemetry(now.telemetry);
         if (now.selectedEntity !== before.selectedEntity) view.setSelection(now.selectedEntity);
         if (now.focusRequest !== before.focusRequest) view.focusOn(now.selectedEntity);
+        if (now.walking !== before.walking) view.setWalking(now.walking);
         if (now.viewMode !== before.viewMode) {
           view.setActive(now.viewMode === '3d');
           if (now.viewMode === '3d') view.enterFromMap();

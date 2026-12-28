@@ -1,9 +1,17 @@
 import * as THREE from 'three';
-import type { EntityType } from '../types/platform';
+import type { EntityType, GroundPoint } from '../types/platform';
 
 export interface Hit {
   type: EntityType;
   id: string;
+}
+
+/** Lets a person take hold of something and pull it over the ground. */
+export interface Dragging {
+  /** Where the thing under the pointer stands, or null when it cannot be moved. */
+  grab: (hit: Hit) => { center: GroundPoint; height: number } | null;
+  move: (id: string, from: GroundPoint, dx: number, dz: number) => void;
+  busy: (dragging: boolean) => void;
 }
 
 const CLICK_SLOP_PX = 5;
@@ -16,6 +24,8 @@ export class RaycastController {
   private down: { x: number; y: number } | null = null;
   private pending: PointerEvent | null = null;
   private readonly abort = new AbortController();
+  private enabled = true;
+  private held: { id: string; from: GroundPoint; plane: THREE.Plane; start: THREE.Vector3; pointerId: number } | null = null;
 
   constructor(
     private readonly element: HTMLElement,
@@ -24,26 +34,23 @@ export class RaycastController {
     private readonly identify: (hit: THREE.Intersection) => Hit | null,
     private readonly describe: (hit: Hit) => string,
     private readonly onPick: (hit: Hit | null) => void,
+    private readonly dragging: Dragging,
   ) {
     this.tooltip.className = 'scene-tooltip';
     this.tooltip.hidden = true;
     element.parentElement!.appendChild(this.tooltip);
 
     const options = { signal: this.abort.signal };
-    element.addEventListener(
-      'pointerdown',
-      (e) => {
-        this.down = { x: e.clientX, y: e.clientY };
-        this.hideTooltip();
-      },
-      options,
-    );
+    // Runs before the camera controls see the press, so a held row does not turn the view too.
+    element.addEventListener('pointerdown', (e) => this.press(e), { ...options, capture: true });
+    element.addEventListener('pointercancel', () => this.release(), options);
     element.addEventListener(
       'pointerup',
       (e) => {
         const start = this.down;
         this.down = null;
-        if (!start || e.button !== 0) return;
+        this.release();
+        if (!start || e.button !== 0 || !this.enabled) return;
         const moved = Math.hypot(e.clientX - start.x, e.clientY - start.y);
         if (moved <= CLICK_SLOP_PX) this.onPick(this.pick(e));
       },
@@ -52,7 +59,9 @@ export class RaycastController {
     element.addEventListener(
       'pointermove',
       (e) => {
-        if (!this.down && e.pointerType === 'mouse') this.pending = e;
+        if (!this.enabled) return;
+        if (this.held) this.drag(e);
+        else if (!this.down && e.pointerType === 'mouse') this.pending = e;
       },
       options,
     );
@@ -78,6 +87,47 @@ export class RaycastController {
     this.tooltip.style.transform = `translate(${x}px, ${y}px)`;
   }
 
+  /** Picking pauses while someone walks through the field. */
+  setEnabled(enabled: boolean): void {
+    this.enabled = enabled;
+    this.element.style.cursor = '';
+    this.release();
+    this.hideTooltip();
+  }
+
+  private press(e: PointerEvent): void {
+    this.down = { x: e.clientX, y: e.clientY };
+    this.hideTooltip();
+    if (!this.enabled || e.button !== 0 || !e.isPrimary) return;
+    const hit = this.pick(e);
+    const grip = hit && this.dragging.grab(hit);
+    if (!hit || !grip) return;
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -grip.height);
+    const start = this.raycaster.ray.intersectPlane(plane, new THREE.Vector3());
+    if (!start) return;
+    this.held = { id: hit.id, from: { ...grip.center }, plane, start, pointerId: e.pointerId };
+    this.dragging.busy(true);
+    this.element.setPointerCapture(e.pointerId);
+    this.element.style.cursor = 'grabbing';
+  }
+
+  private drag(e: PointerEvent): void {
+    const { held } = this;
+    if (!held || e.pointerId !== held.pointerId) return;
+    this.aim(e);
+    const at = this.raycaster.ray.intersectPlane(held.plane, new THREE.Vector3());
+    // Near the horizon a small movement would throw the row far away.
+    if (!at || at.distanceTo(this.camera.position) > 600) return;
+    this.dragging.move(held.id, held.from, at.x - held.start.x, at.z - held.start.z);
+  }
+
+  private release(): void {
+    if (!this.held) return;
+    this.held = null;
+    this.element.style.cursor = '';
+    this.dragging.busy(false);
+  }
+
   dispose(): void {
     this.abort.abort();
     this.tooltip.remove();
@@ -88,13 +138,17 @@ export class RaycastController {
     this.tooltip.hidden = true;
   }
 
-  private pick(e: PointerEvent): Hit | null {
+  private aim(e: PointerEvent): void {
     const box = this.element.getBoundingClientRect();
     this.pointer.set(
       ((e.clientX - box.left) / box.width) * 2 - 1,
       -((e.clientY - box.top) / box.height) * 2 + 1,
     );
     this.raycaster.setFromCamera(this.pointer, this.camera);
+  }
+
+  private pick(e: PointerEvent): Hit | null {
+    this.aim(e);
     const [first] = this.raycaster.intersectObjects(this.targets(), false);
     return first ? this.identify(first) : null;
   }

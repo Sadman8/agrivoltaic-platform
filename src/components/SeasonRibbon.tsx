@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { spotOf } from '../data/cropLight';
 import { concernFor, dateOf, dayNumber, formatDay, growSeason, yearlyDay } from '../data/growthModel';
 import { usePlatformStore } from '../store/usePlatformStore';
 import { SeasonShape } from './SeasonShape';
@@ -18,7 +19,6 @@ export function SeasonRibbon({ date, onPick }: { date: string; onPick: (date: st
   const today = dayNumber(date) - start;
 
   const lines = useMemo(() => {
-    const place = { origin: layout.site.origin, tracker: layout.tracker };
     // Zones that are planted together share a line.
     const crops = layout.zones.filter(
       (z, i) => layout.zones.findIndex((other) => other.planting === z.planting) === i,
@@ -26,7 +26,7 @@ export function SeasonRibbon({ date, onPick }: { date: string; onPick: (date: st
     return crops.map((zone) => {
       // A crop planted late last year can still be growing in January.
       const seasons = [year - 1, year]
-        .map((y) => growSeason(zone.plant, zone.underPanels, yearlyDay(zone.planted, y), place))
+        .map((y) => growSeason(zone.plant, spotOf(layout, zone), yearlyDay(zone.planted, y)))
         .filter((s) => s.end > start);
       return { zone, seasons, warn: concernFor(zone.plant, seasons[seasons.length - 1]) !== 'none' };
     });

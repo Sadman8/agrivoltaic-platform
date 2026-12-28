@@ -96,6 +96,12 @@ export class LodField {
     return this.matrices.slice();
   }
 
+  /** Takes the copies out of the scene. The models themselves are shared, so they stay. */
+  dispose(): void {
+    this.group.removeFromParent();
+    for (const mesh of this.meshes) mesh?.dispose();
+  }
+
   update(view: Viewpoint): void {
     const { matrices, colors, meshes, levels, stageOf, perStage } = this;
     const { x, y, z, dx, dy, dz, cosView, quality } = view;

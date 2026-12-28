@@ -40,34 +40,74 @@ export interface GroundRect {
   maxZ: number;
 }
 
+/** Real past weather for one place, averaged over some years. Every list has 366 days. */
+export interface Climate {
+  /** Place and years, so results for different weather are never mixed up. */
+  key: string;
+  /** For people, for example "2021 to 2025". */
+  years: string;
+  /** Average temperature of the day, in °C. */
+  mean: number[];
+  /** Coldest night of the week around that day, in °C. */
+  night: number[];
+  /** How far the afternoon rises above the average of the day, in °C. */
+  swing: number[];
+  /** Sunlight as a share of a cloudless day, from 0 to 1. */
+  clear: number[];
+}
+
 export interface SiteInfo {
   id: string;
   name: string;
   origin: LngLat;
   timeZone: string;
+  /** The smallest rectangle around the field. */
   boundary: GroundRect;
+  /** The fence, corner by corner. */
+  outline: GroundPoint[];
   road: GroundRect;
   /** Gravel yard with the inverter cabin, water tank and tractor. */
   yard: GroundRect;
+  /** Left out while the app makes up its own weather. */
+  climate?: Climate;
 }
 
-/** Geometry shared by every tracker row. All lengths in metres. */
+/** What all panel rows share, and the usual spacing and height. All lengths in metres. */
 export interface TrackerSpec {
-  /** Distance between neighbouring rows. */
+  /** Usual distance between neighbouring rows. */
   pitch: number;
   /** Width of the panel surface across the row. */
   width: number;
-  /** Row length, north to south. */
-  length: number;
-  /** Height of the rotation axis above the ground. */
+  /** Usual height of the rotation axis above the ground. */
   hubHeight: number;
   maxTiltDeg: number;
+}
+
+/** 'sun' turns with the sun. A number is a fixed angle in degrees: plus faces east, minus west. */
+export type Tilt = 'sun' | number;
+
+/** The things a person can change about one panel row. */
+export interface RowSetup {
+  id: string;
+  /** Middle of the row. */
+  x: number;
+  z: number;
+  /** Height of the turning axis above the ground, in metres. */
+  height: number;
+  /** Length, counted in bays of two panels. */
+  bays: number;
+  tilt: Tilt;
 }
 
 export interface PanelRow {
   id: string;
   name: string;
   center: GroundPoint;
+  height: number;
+  bays: number;
+  /** Length from north to south, in metres. */
+  length: number;
+  tilt: Tilt;
   moduleCount: number;
   ratedKw: number;
   /** Share of expected output the row really delivers (1 = as designed). */
@@ -81,7 +121,10 @@ export interface CropZone {
   id: string;
   name: string;
   crop: string;
+  /** The smallest rectangle around the crop. */
   bounds: GroundRect;
+  /** The beds themselves. A tidy field has one block; a drawn field has a strip for each row. */
+  strips: GroundRect[];
   underPanels: boolean;
   plant: CropKind;
   color: string;
@@ -121,8 +164,16 @@ export interface SiteLayout {
   sensors: SensorNode[];
 }
 
+/** What a person changed about a field after it was laid out. */
+export interface Design {
+  /** Every panel row; left out while they stand in their even lines. */
+  rows?: RowSetup[];
+  /** Planting day for each crop, as "05-01". Empty text or nothing means the best day here. */
+  plantingDays?: string[];
+}
+
 /** What a person fills in to add a field. `buildField` turns it into a `SiteLayout`. */
-export interface FieldSpec {
+export interface FieldSpec extends Design {
   id: string;
   name: string;
   lat: number;
@@ -135,8 +186,43 @@ export interface FieldSpec {
   /** Height of the turning axis above the ground, in metres. */
   panelHeight: number;
   crops: CropKind[];
-  /** Planting day for each crop, as "05-01". Empty text or nothing means the best day here. */
-  plantingDays?: string[];
+  /** Corners drawn on the map, in metres from the middle of the field. */
+  shape?: GroundPoint[];
+}
+
+/** A design kept under a name, to compare with others. */
+export interface SavedDesign {
+  id: string;
+  name: string;
+  design: Required<Design>;
+}
+
+export interface CropPrices {
+  /** Money for one kilogram. */
+  price: number;
+  /** Kilograms from one square metre when the crop grows as well as it can. */
+  yield: number;
+  /** Cost of growing one square metre for one harvest. */
+  cost: number;
+}
+
+export interface Prices {
+  currency: string;
+  /** Money for one kilowatt-hour. */
+  power: number;
+  /** Cost of building one kilowatt of panels at the lowest height. */
+  build: number;
+  /** Extra cost for each kilowatt and each metre of height above that. */
+  buildHigher: number;
+  /** Yearly cost of looking after one kilowatt. */
+  care: number;
+  crops: Record<CropKind, CropPrices>;
+}
+
+/** Choices about a field that are not part of its design. */
+export interface FieldSettings {
+  realWeather?: boolean;
+  prices?: Prices;
 }
 
 export type Status = 'nominal' | 'warning' | 'offline';
@@ -180,12 +266,13 @@ export interface TelemetryFrame {
   powerKw: number;
   airTempC: number;
   humidityPct: number;
-  /** Tracker rotation: positive faces east, negative faces west. */
-  trackerAngleDeg: number;
   parOpen: number;
+  /** Average over all crops that have panels above them. */
   parUnderPanels: number;
   meanMoisturePct: number;
   rowKw: Record<string, number>;
+  /** Angle of each row: positive faces east, negative faces west. */
+  rowTiltDeg: Record<string, number>;
   zones: Record<string, ZoneReading>;
   sensors: Record<string, SensorReading>;
 }

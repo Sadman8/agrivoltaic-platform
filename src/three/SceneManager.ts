@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import { clearness } from '../data/weather';
-import { dailyLight, trackerAngle } from '../geo/shadeModel';
+import { dailyLight, rowAngles } from '../geo/shadeModel';
 import { siteClock, sunAt } from '../geo/sunPosition';
 import { locateEntity, viewLink, zoneColor } from '../maps/layerSync';
 import type {
   CropTint,
+  GroundPoint,
   LayerVisibility,
   SelectedEntity,
   SiteLayout,
@@ -21,6 +22,7 @@ import { CameraRig } from './CameraRig';
 import { LightingRig } from './LightingRig';
 import type { Viewpoint } from './LodField';
 import { MaterialSet } from './materials';
+import { Walker } from './Walker';
 import { PerformanceMonitor } from './PerformanceMonitor';
 import { RaycastController, type Hit } from './RaycastController';
 
@@ -45,6 +47,8 @@ export class SceneManager {
   private readonly crops: CropZoneBuilder;
   private readonly sensors: SensorNodeBuilder;
   private readonly picker: RaycastController;
+  private readonly walker: Walker;
+  private selected: SelectedEntity = { type: null, id: null };
   private readonly monitor: PerformanceMonitor;
   private readonly resizer: ResizeObserver;
   private readonly lookDirection = new THREE.Vector3();
@@ -61,9 +65,11 @@ export class SceneManager {
 
   constructor(
     private readonly container: HTMLElement,
-    private readonly layout: SiteLayout,
+    private layout: SiteLayout,
     private readonly assets: SceneAssets,
     onPick: (hit: Hit | null) => void,
+    onDrag: (id: string, from: GroundPoint, dx: number, dz: number) => void,
+    private readonly onStopWalking: () => void,
   ) {
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -116,6 +122,20 @@ export class SceneManager {
       (hit) => this.identify(hit),
       (hit) => this.describe(hit),
       onPick,
+      {
+        grab: (hit) => this.grabRow(hit),
+        move: (id, from, dx, dz) => onDrag(id, from, dx, dz),
+        busy: (dragging) => {
+          this.camera.controls.enabled = !dragging && !this.walker.active;
+        },
+      },
+    );
+    this.walker = new Walker(
+      this.renderer.domElement,
+      this.camera.camera,
+      heightAt,
+      () => this.invalidate(),
+      () => this.onStopWalking(),
     );
 
     this.resizer = new ResizeObserver(() => this.resize());
@@ -140,15 +160,27 @@ export class SceneManager {
     }
   }
 
+  /** Shows a changed design of the same field: other rows, other planting days or other weather. */
+  setLayout(layout: SiteLayout): void {
+    const before = this.layout;
+    this.layout = layout;
+    if (layout.rows !== before.rows) {
+      this.solar.setRows(layout.rows);
+      this.crops.setRows(layout);
+    }
+    this.lightDate = '';
+    this.setTime(this.iso);
+  }
+
   setTime(iso: string): void {
     this.iso = iso;
-    const { site, tracker } = this.layout;
+    const { site, tracker, rows } = this.layout;
     const sun = sunAt(iso, site.origin);
     const { date, minutes } = siteClock(iso, site.timeZone);
-    const cloud = this.steadySky ? FAIR_WEATHER : 1 - clearness(date, minutes);
+    const cloud = this.steadySky ? FAIR_WEATHER : 1 - clearness(date, minutes, site.climate);
     this.lighting.setSun(sun, cloud, minutes);
     this.materials.setLamps(this.lighting.lampLevel);
-    this.solar.setTilt(trackerAngle(sun, tracker));
+    this.solar.setTilt(rowAngles(sun, rows, tracker));
     this.refreshHeatmap();
     this.invalidate();
   }
@@ -184,9 +216,30 @@ export class SceneManager {
   }
 
   setSelection(selected: SelectedEntity): void {
+    this.selected = selected;
     this.solar.setSelected(selected.type === 'panel' ? selected.id : null);
     this.crops.setSelected(selected.type === 'crop_zone' ? selected.id : null);
     this.sensors.setSelected(selected.type === 'sensor' ? selected.id : null);
+    this.invalidate();
+  }
+
+  /** Puts the camera at eye level, or back above the field. */
+  setWalking(walking: boolean): void {
+    if (walking === this.walker.active) return;
+    if (walking) {
+      const { x, z, bearing } = this.camera.view();
+      this.camera.pause();
+      const { boundary: b } = this.layout.site;
+      this.walker.start(
+        THREE.MathUtils.clamp(x, b.minX + 4, b.maxX - 4),
+        THREE.MathUtils.clamp(z, b.minZ + 4, b.maxZ - 4),
+        bearing,
+      );
+    } else {
+      const at = this.walker.stop();
+      this.camera.resume(at);
+    }
+    this.picker.setEnabled(!walking);
     this.invalidate();
   }
 
@@ -209,6 +262,7 @@ export class SceneManager {
     cancelAnimationFrame(this.frameId);
     this.resizer.disconnect();
     this.picker.dispose();
+    this.walker.dispose();
     this.camera.dispose();
     this.lighting.dispose();
     this.scene.traverse((o) => {
@@ -235,7 +289,8 @@ export class SceneManager {
   private readonly tick = (now: number): void => {
     if (!this.active) return;
     this.frameId = requestAnimationFrame(this.tick);
-    this.camera.update(now);
+    if (this.walker.active) this.walker.update(now);
+    else this.camera.update(now);
     this.picker.update();
     if (!this.dirty) return;
     this.dirty = false;
@@ -248,7 +303,7 @@ export class SceneManager {
 
   private draw(): void {
     this.chooseDetail();
-    this.lighting.setShadowReach(this.camera.distance());
+    this.lighting.setShadowReach(this.walker.active ? 40 : this.camera.distance());
     this.renderer.render(this.scene, this.camera.camera);
     this.labels.render(this.scene, this.camera.camera);
   }
@@ -309,6 +364,12 @@ export class SceneManager {
     return list;
   }
 
+  /** Only the selected row can be dragged, so turning the view never moves a row by accident. */
+  private grabRow({ type, id }: Hit): { center: GroundPoint; height: number } | null {
+    if (type !== 'panel' || this.selected.type !== 'panel' || this.selected.id !== id) return null;
+    return this.layout.rows.find((r) => r.id === id) ?? null;
+  }
+
   private identify(hit: THREE.Intersection): Hit | null {
     const { sensorId, zoneId } = hit.object.userData;
     if (sensorId) return { type: 'sensor', id: sensorId };
@@ -321,7 +382,8 @@ export class SceneManager {
     const { rows, zones, sensors } = this.layout;
     if (type === 'panel') {
       const kw = this.frame?.rowKw[id];
-      const name = rows.find((r) => r.id === id)!.name;
+      const name = rows.find((r) => r.id === id)?.name ?? '';
+      if (this.selected.type === 'panel' && this.selected.id === id) return `${name}: drag to move it`;
       return kw === undefined ? name : `${name}, ${kw.toFixed(1)} kW`;
     }
     if (type === 'crop_zone') {

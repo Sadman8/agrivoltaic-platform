@@ -116,6 +116,22 @@ export class CameraRig {
     this.onChange();
   }
 
+  /** Hands the camera to someone who goes for a walk. */
+  pause(): void {
+    this.flight = null;
+    this.userDriving = false;
+    this.controls.enabled = false;
+  }
+
+  /** Takes the camera back and rises above the spot where the walk ended. */
+  resume(at: { x: number; z: number; bearing: number }): void {
+    this.controls.enabled = true;
+    const a = at.bearing * DEG;
+    const ahead = 9;
+    this.controls.target.set(at.x + Math.sin(a) * ahead, 1.5, at.z - Math.cos(a) * ahead);
+    this.flyTo(this.controls.target, 60, at.bearing, 24, 1100);
+  }
+
   /** Shows the same ground as the 2D map did. */
   matchView(view: FieldView, elevation: number): void {
     this.userDriving = false;

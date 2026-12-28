@@ -1,7 +1,9 @@
 import type { DailyLight } from '../geo/shadeModel';
+import { rectArea } from '../geo/shapes';
 import type {
   CropTint,
   CropZone,
+  GroundPoint,
   SelectedEntity,
   SiteLayout,
   Status,
@@ -138,6 +140,8 @@ export function paintDailyLight(light: DailyLight): HTMLCanvasElement {
   const ctx = canvas.getContext('2d')!;
   const image = ctx.createImageData(light.nx, light.nz);
   for (let i = 0; i < light.share.length; i++) {
+    // Ground outside the fence stays as it is.
+    if (light.share[i] < 0) continue;
     const [r, g, b] = sampleRgb(LIGHT_SCALE.stops, light.share[i]);
     image.data[i * 4] = r;
     image.data[i * 4 + 1] = g;
@@ -187,6 +191,19 @@ export interface FieldView {
   bearing: number;
 }
 
+/** The middle of a crop, on the side of the track where most of it grows. */
+export function middleOf({ strips }: Pick<CropZone, 'strips'>): GroundPoint {
+  const north = strips.filter((s) => s.maxZ <= 0);
+  const south = strips.filter((s) => s.maxZ > 0);
+  const area = (list: typeof strips) => list.reduce((sum, s) => sum + rectArea(s), 0);
+  const side = area(north) >= area(south) ? north : south;
+  const total = area(side);
+  return {
+    x: side.reduce((sum, s) => sum + ((s.minX + s.maxX) / 2) * rectArea(s), 0) / total,
+    z: side.reduce((sum, s) => sum + ((s.minZ + s.maxZ) / 2) * rectArea(s), 0) / total,
+  };
+}
+
 /** Where an item is and how much ground to show around it, for "zoom to" in either view. */
 export function locateEntity(
   layout: SiteLayout,
@@ -197,10 +214,8 @@ export function locateEntity(
     return row ? { ...row.center, y: 2, span: 27 } : null;
   }
   if (type === 'crop_zone') {
-    const b = layout.zones.find((z) => z.id === id)?.bounds;
-    return b
-      ? { x: (b.minX + b.maxX) / 2, y: 0, z: (b.minZ + b.maxZ) / 2, span: 34 }
-      : null;
+    const zone = layout.zones.find((z) => z.id === id);
+    return zone ? { ...middleOf(zone), y: 0, span: 34 } : null;
   }
   const sensor = layout.sensors.find((s) => s.id === id);
   if (!sensor) return null;
@@ -210,8 +225,9 @@ export function locateEntity(
 
 /** What to show when a field is opened: nearly all of it. */
 export function openingView(layout: SiteLayout): FieldView {
-  const { minX, maxX } = layout.site.boundary;
-  return { x: (minX + maxX) / 2 - 6, z: 10, span: Math.max(70, (maxX - minX) * 0.5), bearing: 0 };
+  const { minX, maxX, minZ, maxZ } = layout.site.boundary;
+  const span = Math.max(70, (maxX - minX) * 0.5, (maxZ - minZ) * 0.62);
+  return { x: (minX + maxX) / 2 - 6, z: 10, span, bearing: 0 };
 }
 
 /** The view on screen now, so the map and the 3D field pick up where the other left off. */

@@ -1,8 +1,7 @@
-import { SKY_VIEW_UNDER_PANELS, shadedFraction, trackerAngle } from '../geo/shadeModel';
-import { sunAtMoment } from '../geo/sunPosition';
-import type { CropKind, CropZone, LngLat, TrackerSpec, ZoneGrowth } from '../types/platform';
+import type { CropKind, CropZone, ZoneGrowth } from '../types/platform';
+import { lightOn, type Spot } from './cropLight';
 import { CROPS } from './crops';
-import { irradianceAt, meanTemperature, NIGHT_DROP, PAR_PER_WATT } from './weather';
+import { meanTemperature, nightTemperature } from './weather';
 
 /**
  * Grows each crop one day at a time. Warmth moves it on in age, light builds its size, and heat
@@ -10,20 +9,11 @@ import { irradianceAt, meanTemperature, NIGHT_DROP, PAR_PER_WATT } from './weath
  */
 
 const DAY_MS = 86_400_000;
-const STEP_MIN = 30;
 /** A crop that is not ripe by now never will be before its next planting date. */
 const LONGEST_SEASON = 300;
-/** Panels shade the air too, so it stays about this much cooler underneath, in °C. */
+/** Panels shade the air too. Under half a roof of them it stays about this much cooler, in °C. */
 const COOLER_UNDER_PANELS = 1;
 const SMALLEST = 0.08;
-/** The beds run this much further than the panel rows, counting both ends, in metres. */
-const BEYOND_ROWS = 2;
-
-/** The parts of a field that decide how much light its crops get. */
-export interface Place {
-  origin: LngLat;
-  tracker: TrackerSpec;
-}
 
 /** Days are counted from 1 January 1970, which makes adding and comparing them easy. */
 export const dayNumber = (date: string): number => Date.parse(`${date}T00:00:00Z`) / DAY_MS;
@@ -39,55 +29,6 @@ export const formatDayShort = (day: number): string => shortDate.format(day * DA
 export function yearlyDay(monthDay: string, year: number): number {
   const [month, day] = monthDay.split('-').map(Number);
   return Date.UTC(year, month - 1, day) / DAY_MS;
-}
-
-interface DayLight {
-  /** Plant light over the whole day, in mol/m2. */
-  open: number;
-  under: number;
-}
-
-const lightByPlace = new Map<string, Map<number, DayLight>>();
-const seasons = new Map<string, Season>();
-const bestDates = new Map<string, string>();
-
-const keyOf = ({ origin, tracker }: Place) => `${origin.lat},${origin.lng},${tracker.pitch},${tracker.hubHeight}`;
-
-/** Forgets the oldest results once there are many, as when someone types in the field form. */
-function remember<K, V>(map: Map<K, V>, key: K, value: V, most: number): V {
-  if (map.size >= most) map.delete(map.keys().next().value!);
-  map.set(key, value);
-  return value;
-}
-
-function lightOn(day: number, place: Place, key: string): DayLight {
-  const days = lightByPlace.get(key) ?? remember(lightByPlace, key, new Map<number, DayLight>(), 60);
-  const known = days.get(day);
-  if (known) return known;
-
-  const { origin, tracker } = place;
-  const date = dateOf(day);
-  // Midnight by the sun, so the steps cover one whole day at any longitude.
-  const midnight = day * DAY_MS - (origin.lng / 360) * DAY_MS;
-  const beds = tracker.length + BEYOND_ROWS;
-  const sky = (tracker.length * SKY_VIEW_UNDER_PANELS + BEYOND_ROWS) / beds;
-  let open = 0;
-  let under = 0;
-  for (let min = 0; min < 1440; min += STEP_MIN) {
-    const sun = sunAtMoment(midnight + min * 60_000, origin);
-    if (sun.direction.y <= 0) continue;
-    const { direct, diffuse } = irradianceAt(date, min, sun);
-    // A low sun pushes the shadows along the beds, so one end of each bed lies in full sun.
-    const slide = Math.abs((tracker.hubHeight * sun.direction.z) / sun.direction.y);
-    const reach = Math.max(0, Math.min(tracker.length, tracker.length + BEYOND_ROWS / 2 - slide));
-    const shaded = shadedFraction(sun, trackerAngle(sun, tracker), tracker) * (reach / beds);
-    open += direct + diffuse;
-    under += direct * (1 - shaded) + diffuse * sky;
-  }
-  const toMol = (PAR_PER_WATT * STEP_MIN * 60) / 1e6;
-  const light = { open: open * toMol, under: under * toMol };
-  days.set(day, light);
-  return light;
 }
 
 /**
@@ -118,16 +59,12 @@ export interface Season {
   coldestNight: number;
 }
 
-export function growSeason(
-  kind: CropKind,
-  underPanels: boolean,
-  planted: number,
-  place: Place,
-): Season {
-  const placeKey = keyOf(place);
-  const key = `${placeKey},${kind},${underPanels},${planted}`;
-  const known = seasons.get(key);
+export function growSeason(kind: CropKind, spot: Spot, planted: number): Season {
+  const key = `${kind},${planted}`;
+  const known = spot.notes.get(key) as Season | undefined;
   if (known) return known;
+  const { origin, climate } = spot;
+  const cooler = COOLER_UNDER_PANELS * Math.min(1, spot.covered / 0.5);
 
   const { dailyLightRange, warmth, heat, daysToHarvest, pickDays } = CROPS[kind];
   const age = [0];
@@ -137,10 +74,9 @@ export function growSeason(
   let coldestNight = Infinity;
   let day = planted;
   while (age[age.length - 1] < 1 && day < planted + LONGEST_SEASON) {
-    const light = lightOn(day, place, placeKey);
-    const mol = underPanels ? light.under : light.open;
-    const mean = meanTemperature(dateOf(day), place.origin.lat);
-    const temp = mean - (underPanels ? COOLER_UNDER_PANELS : 0);
+    const date = dateOf(day);
+    const mol = lightOn(day, spot);
+    const temp = meanTemperature(date, origin.lat, climate) - cooler;
     const warm = Math.max(0, Math.min(1, (temp - warmth[0]) / (warmth[1] - warmth[0])));
     const tooHot = Math.max(0, Math.min(1, (temp - heat[0]) / (heat[1] - heat[0])));
     const fed = lightResponse(mol, dailyLightRange[0]);
@@ -153,26 +89,23 @@ export function growSeason(
     mass.push(mass[mass.length - 1] + gain * (1 - 0.75 * tooHot));
     cool += gain;
     lightSum += mol;
-    coldestNight = Math.min(coldestNight, mean - NIGHT_DROP);
+    coldestNight = Math.min(coldestNight, nightTemperature(date, origin.lat, climate));
     day++;
   }
 
   const ready = age[age.length - 1] >= 1 ? day : null;
-  return remember(
-    seasons,
-    key,
-    {
-      planted,
-      ready,
-      end: day + (ready === null ? 0 : pickDays),
-      age,
-      mass,
-      light: lightSum / (age.length - 1),
-      heatLoss: cool > 0 ? 1 - mass[mass.length - 1] / cool : 0,
-      coldestNight,
-    },
-    3000,
-  );
+  const season: Season = {
+    planted,
+    ready,
+    end: day + (ready === null ? 0 : pickDays),
+    age,
+    mass,
+    light: lightSum / (age.length - 1),
+    heatLoss: cool > 0 ? 1 - mass[mass.length - 1] / cool : 0,
+    coldestNight,
+  };
+  spot.notes.set(key, season);
+  return season;
 }
 
 /** Width of the plants on one day of the season, from 0 to 1. Leaves spread before they fill up. */
@@ -199,42 +132,43 @@ export const PLANTING_DATES = Array.from({ length: 24 }, (_, i) => {
   return `${month}-${i % 2 ? '15' : '01'}`;
 });
 
-/** The planting date that gives the biggest harvest under the panels at this place. */
-export function bestPlanting(kind: CropKind, place: Place): string {
-  const key = `${keyOf(place)},${kind}`;
-  const known = bestDates.get(key);
+/** The planting date that gives the biggest harvest on this ground. */
+export function bestPlanting(kind: CropKind, spot: Spot): string {
+  const key = `best ${kind}`;
+  const known = spot.notes.get(key) as string | undefined;
   if (known) return known;
   let best = PLANTING_DATES[0];
   let most = -Infinity;
   for (const monthDay of PLANTING_DATES) {
-    const season = growSeason(kind, true, yearlyDay(monthDay, 2026), place);
+    const season = growSeason(kind, spot, yearlyDay(monthDay, 2026));
     const score = harvestOf(season) - (concernFor(kind, season) === 'cold' ? 0.5 : 0);
     if (score > most + 0.005) {
       most = score;
       best = monthDay;
     }
   }
-  return remember(bestDates, key, best, 200);
+  spot.notes.set(key, best);
+  return best;
 }
 
 /** The season a crop is in on one day: the one that began on its latest planting date. */
 export function seasonOn(
-  zone: Pick<CropZone, 'plant' | 'underPanels' | 'planted'>,
+  zone: Pick<CropZone, 'plant' | 'planted'>,
   day: number,
-  place: Place,
+  spot: Spot,
 ): Season {
   const year = new Date(day * DAY_MS).getUTCFullYear();
   const thisYear = yearlyDay(zone.planted, year);
   const planted = thisYear > day ? yearlyDay(zone.planted, year - 1) : thisYear;
-  return growSeason(zone.plant, zone.underPanels, planted, place);
+  return growSeason(zone.plant, spot, planted);
 }
 
 const BARE_NDVI = 0.15;
 
 /** How a crop stands on one day, for the readings and the drawings. */
-export function growthOn(zone: CropZone, date: string, place: Place): ZoneGrowth {
+export function growthOn(zone: CropZone, date: string, spot: Spot): ZoneGrowth {
   const today = dayNumber(date);
-  const season = seasonOn(zone, today, place);
+  const season = seasonOn(zone, today, spot);
   const facts = CROPS[zone.plant];
   const day = today - season.planted;
   if (today >= season.end) {

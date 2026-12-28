@@ -3,14 +3,17 @@ import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { useEffect, useRef } from 'react';
+import { dragRow } from '../data/rowEdits';
 import { groundToLngLat, lngLatToGround, rectToRing, spanToZoom, zoomToSpan } from '../geo/projection';
 import { dailyLight } from '../geo/shadeModel';
+import { borderOf } from '../geo/shapes';
 import { siteClock } from '../geo/sunPosition';
 import { usePlatformStore, type PlatformState } from '../store/usePlatformStore';
 import type {
   EntityType,
   GroundPoint,
   GroundRect,
+  PanelRow,
   SelectedEntity,
   SiteLayout,
 } from '../types/platform';
@@ -19,6 +22,7 @@ import {
   bedColor,
   COLORS,
   locateEntity,
+  middleOf,
   paintDailyLight,
   STATUS_COLORS,
   viewLink,
@@ -31,14 +35,15 @@ type Corners = [[number, number], [number, number], [number, number], [number, n
 
 /** Everything the map draws for one field. */
 function mapPieces(layout: SiteLayout) {
-  const { origin, timeZone, boundary, road } = layout.site;
+  const { origin, timeZone, boundary, outline, road } = layout.site;
+  const lngLat = (p: GroundPoint): [number, number] => {
+    const { lng, lat } = groundToLngLat(p, origin);
+    return [lng, lat];
+  };
 
   /** Picture corners in the order MapLibre wants: top left, top right, bottom right, bottom left. */
   function corners(r: GroundRect): Corners {
-    const at = (x: number, z: number): [number, number] => {
-      const p = groundToLngLat({ x, z }, origin);
-      return [p.lng, p.lat];
-    };
+    const at = (x: number, z: number) => lngLat({ x, z });
     return [at(r.minX, r.minZ), at(r.maxX, r.minZ), at(r.maxX, r.maxZ), at(r.minX, r.maxZ)];
   }
 
@@ -54,8 +59,8 @@ function mapPieces(layout: SiteLayout) {
     return feature({ type: 'Polygon', coordinates: [rectToRing(rect, origin)] }, properties);
   }
 
-  function rowRect(c: GroundPoint, pad = 0): GroundRect {
-    const { width, length } = layout.tracker;
+  function rowRect({ center: c, length }: PanelRow, pad = 0): GroundRect {
+    const { width } = layout.tracker;
     return {
       minX: c.x - width / 2 - pad,
       maxX: c.x + width / 2 + pad,
@@ -64,10 +69,16 @@ function mapPieces(layout: SiteLayout) {
     };
   }
 
+  const rowFeatures = () =>
+    collection(layout.rows.map((r) => rectFeature(rowRect(r), { id: r.id })));
+
   function zoneFeatures(s: PlatformState): FeatureCollection {
     return collection(
       layout.zones.map((z) =>
-        rectFeature(z.bounds, { id: z.id, color: bedColor(z, s.cropTint, s.telemetry) }),
+        feature(
+          { type: 'MultiPolygon', coordinates: z.strips.map((r) => [rectToRing(r, origin)]) },
+          { id: z.id, color: bedColor(z, s.cropTint, s.telemetry) },
+        ),
       ),
     );
   }
@@ -88,11 +99,12 @@ function mapPieces(layout: SiteLayout) {
   function selectionFeatures({ type, id }: SelectedEntity): FeatureCollection {
     if (type === 'panel') {
       const row = layout.rows.find((r) => r.id === id);
-      return collection(row ? [rectFeature(rowRect(row.center, 0.4))] : []);
+      return collection(row ? [rectFeature(rowRect(row, 0.4))] : []);
     }
     if (type === 'crop_zone') {
       const zone = layout.zones.find((z) => z.id === id);
-      return collection(zone ? [rectFeature(zone.bounds)] : []);
+      const lines = zone ? borderOf(zone.strips).map((line) => line.map(lngLat)) : [];
+      return collection([feature({ type: 'MultiLineString', coordinates: lines })]);
     }
     const sensor = layout.sensors.find((n) => n.id === id);
     if (!sensor) return collection([]);
@@ -130,13 +142,15 @@ function mapPieces(layout: SiteLayout) {
           attribution:
             '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
         },
-        site: geojson(collection([rectFeature(boundary)])),
+        site: geojson(
+          collection([
+            feature({ type: 'Polygon', coordinates: [[...outline, outline[0]].map(lngLat)] }),
+          ]),
+        ),
         road: geojson(collection([rectFeature(road)])),
         zones: geojson(zoneFeatures(s)),
         light: { type: 'image', url: lightPicture(s.activeDateTime), coordinates: corners(boundary) },
-        rows: geojson(
-          collection(layout.rows.map((r) => rectFeature(rowRect(r.center), { id: r.id }))),
-        ),
+        rows: geojson(rowFeatures()),
         sensors: geojson(sensorFeatures(s)),
         selection: geojson(selectionFeatures(s.selectedEntity)),
       },
@@ -200,7 +214,7 @@ function mapPieces(layout: SiteLayout) {
     };
   }
 
-  return { buildStyle, zoneFeatures, sensorFeatures, selectionFeatures, lightPicture };
+  return { buildStyle, rowFeatures, zoneFeatures, sensorFeatures, selectionFeatures, lightPicture };
 }
 
 const PICK_ORDER: [string, EntityType][] = [
@@ -221,8 +235,7 @@ export default function Map2DView() {
     const store = usePlatformStore;
     const { layout, revision } = store.getState();
     const { origin, timeZone } = layout.site;
-    const { buildStyle, zoneFeatures, sensorFeatures, selectionFeatures, lightPicture } =
-      mapPieces(layout);
+    let pieces = mapPieces(layout);
     const height = () => container.clientHeight || 600;
     const cameraFor = (v: FieldView) => {
       const c = groundToLngLat(v, origin);
@@ -235,7 +248,7 @@ export default function Map2DView() {
 
     const map = new maplibregl.Map({
       container,
-      style: buildStyle(store.getState()),
+      style: pieces.buildStyle(store.getState()),
       ...cameraFor(viewLink.current),
       minZoom: 14.5,
       maxZoom: 22,
@@ -249,10 +262,7 @@ export default function Map2DView() {
       const el = document.createElement('div');
       el.className = 'zone-label';
       el.append(z.name, document.createElement('small'));
-      const at = groundToLngLat(
-        { x: (z.bounds.minX + z.bounds.maxX) / 2, z: (z.bounds.minZ + z.bounds.maxZ) / 2 },
-        origin,
-      );
+      const at = groundToLngLat(middleOf(z), origin);
       new maplibregl.Marker({ element: el }).setLngLat([at.lng, at.lat]).addTo(map);
       return el;
     });
@@ -288,9 +298,48 @@ export default function Map2DView() {
       if (hit) store.getState().selectEntity(hit.type, hit.id);
       else store.getState().clearSelection();
     });
-    map.on('mousemove', (e) => {
-      map.getCanvas().style.cursor = pick(e.point) ? 'pointer' : '';
+
+    /** The selected row follows the pointer while it is held. */
+    let held: { id: string; from: GroundPoint; start: GroundPoint } | null = null;
+    const groundOf = (e: { lngLat: maplibregl.LngLat }) => lngLatToGround(e.lngLat, origin);
+    const isChosen = (hit: ReturnType<typeof pick>) => {
+      const { type, id } = store.getState().selectedEntity;
+      return hit?.type === 'panel' && type === 'panel' && hit.id === id;
+    };
+    const grab = (e: maplibregl.MapMouseEvent | maplibregl.MapTouchEvent) => {
+      const hit = pick(e.point);
+      const row = isChosen(hit) && store.getState().layout.rows.find((r) => r.id === hit!.id);
+      if (!row) return;
+      // Keeps the map still while the row moves.
+      e.preventDefault();
+      held = { id: row.id, from: { ...row.center }, start: groundOf(e) };
+      map.getCanvas().style.cursor = 'grabbing';
+    };
+    const pull = (e: maplibregl.MapMouseEvent | maplibregl.MapTouchEvent) => {
+      if (!held) return;
+      const at = groundOf(e);
+      dragRow(held.id, held.from, at.x - held.start.x, at.z - held.start.z);
+    };
+    const letGo = () => {
+      if (held) map.getCanvas().style.cursor = '';
+      held = null;
+    };
+    map.on('mousedown', grab);
+    map.on('touchstart', (e) => {
+      if (e.points.length === 1) grab(e);
     });
+    map.on('touchmove', pull);
+    map.on('mousemove', (e) => {
+      if (held) pull(e);
+      else {
+        const hit = pick(e.point);
+        map.getCanvas().style.cursor = isChosen(hit) ? 'grab' : hit ? 'pointer' : '';
+      }
+    });
+    map.on('touchend', letGo);
+    map.on('touchcancel', letGo);
+    // The button can also be let go outside the map.
+    window.addEventListener('mouseup', letGo);
 
     const setData = (id: string, data: FeatureCollection) =>
       (map.getSource(id) as maplibregl.GeoJSONSource).setData(data);
@@ -320,13 +369,13 @@ export default function Map2DView() {
         const line = labels[i].lastElementChild!;
         if (line.textContent !== stage) line.textContent = stage;
       });
-      const zones = zoneFeatures(s);
+      const zones = pieces.zoneFeatures(s);
       const zoneKey = zones.features.map((f) => f.properties!.color).join();
       if (zoneKey !== zonesShown) {
         zonesShown = zoneKey;
         setData('zones', zones);
       }
-      const sensors = sensorFeatures(s);
+      const sensors = pieces.sensorFeatures(s);
       const sensorKey = sensors.features.map((f) => f.properties!.color).join();
       if (sensorKey !== sensorsShown) {
         sensorsShown = sensorKey;
@@ -338,20 +387,30 @@ export default function Map2DView() {
       const { date } = siteClock(s.activeDateTime, timeZone);
       if (!s.layers.shadeHeatmap || date === lightDate) return;
       lightDate = date;
-      const url = lightPicture(s.activeDateTime);
+      const url = pieces.lightPicture(s.activeDateTime);
       (map.getSource('light') as maplibregl.ImageSource).updateImage({ url });
     };
 
     let unsubscribe = () => {};
     map.on('load', () => {
+      pieces = mapPieces(store.getState().layout);
       applyLayers(store.getState());
       applyReadings(store.getState());
       applyLight(store.getState());
-      setData('selection', selectionFeatures(store.getState().selectedEntity));
+      setData('rows', pieces.rowFeatures());
+      setData('selection', pieces.selectionFeatures(store.getState().selectedEntity));
 
       unsubscribe = store.subscribe((now, before) => {
         // A different field gets a new map; this one is about to go.
         if (now.revision !== revision) return;
+        if (now.layout !== before.layout) {
+          // Another design of the same field: only the rows and what depends on them change.
+          pieces = mapPieces(now.layout);
+          lightDate = '';
+          setData('rows', pieces.rowFeatures());
+          setData('selection', pieces.selectionFeatures(now.selectedEntity));
+          applyLight(now);
+        }
         if (now.layers !== before.layers) applyLayers(now);
         if (now.layers !== before.layers || now.activeDateTime !== before.activeDateTime) {
           applyLight(now);
@@ -360,10 +419,10 @@ export default function Map2DView() {
           applyReadings(now);
         }
         if (now.selectedEntity !== before.selectedEntity) {
-          setData('selection', selectionFeatures(now.selectedEntity));
+          setData('selection', pieces.selectionFeatures(now.selectedEntity));
         }
         if (now.focusRequest !== before.focusRequest) {
-          const spot = locateEntity(layout, now.selectedEntity);
+          const spot = locateEntity(now.layout, now.selectedEntity);
           if (spot) {
             map.easeTo({ ...cameraFor({ ...spot, bearing: map.getBearing() }), duration: 1200 });
           }
@@ -400,6 +459,7 @@ export default function Map2DView() {
 
     return () => {
       unsubscribe();
+      window.removeEventListener('mouseup', letGo);
       map.remove();
     };
   }, []);

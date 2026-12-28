@@ -5,6 +5,9 @@ import { InspectorDrawer } from './components/InspectorDrawer';
 import { LayerControlPanel } from './components/LayerControlPanel';
 import { ModeToggleBar } from './components/ModeToggleBar';
 import { TimeSlider } from './components/TimeSlider';
+import { ToolBar } from './components/ToolBar';
+import { ToolPanel } from './components/ToolPanel';
+import { WalkControls } from './components/WalkControls';
 import { DEMO_ID } from './data/siteApi';
 import { TelemetrySocket } from './data/telemetrySocket';
 import { DualModeContainer } from './maps/DualModeContainer';
@@ -45,13 +48,18 @@ export function App() {
             {siteId === DEMO_ID ? 'Sample data, not a real farm' : 'Simulated readings'}
           </p>
         </div>
-        <ModeToggleBar />
+        <div className="contents md:flex md:flex-wrap md:items-center md:gap-x-4 md:gap-y-2">
+          <ToolBar />
+          <ModeToggleBar />
+        </div>
       </header>
 
       <main className="relative min-h-0 flex-1">
         <DualModeContainer key={revision} />
         <LayerControlPanel />
+        <WalkControls />
         <InspectorDrawer />
+        <ToolPanel />
       </main>
 
       <footer className="grid gap-x-8 gap-y-3 px-4 py-3 lg:grid-cols-[minmax(17rem,2fr)_3fr] lg:items-center">
