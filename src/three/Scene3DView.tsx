@@ -4,6 +4,9 @@ import { dragRow } from '../data/rowEdits';
 import { loadAssets } from './assets';
 import { SceneManager } from './SceneManager';
 
+/** How long the field waits for the real map before it opens with a made-up countryside, in ms. */
+const PATIENCE = 5000;
+
 /** The only place where React and the 3D scene meet. Remounted for each field. */
 export function Scene3DView() {
   const host = useRef<HTMLDivElement>(null);
@@ -16,14 +19,21 @@ export function Scene3DView() {
     let cancelled = false;
 
     const start = async () => {
-      const assets = await loadAssets(store.getState().layout.zones.map((z) => z.plant));
+      const [assets] = await Promise.all([
+        loadAssets(store.getState().layout.zones.map((z) => z.plant)),
+        // If the map comes later than that, the land around the field changes when it is there.
+        Promise.race([
+          store.getState().loadSurroundings(),
+          new Promise((resolve) => setTimeout(resolve, PATIENCE)),
+        ]),
+      ]);
       if (cancelled) return;
       scene = new SceneManager(
         host.current!,
         store.getState().layout,
         assets,
         (hit) => {
-          if (hit) store.getState().selectEntity(hit.type, hit.id);
+          if (hit) store.getState().selectEntity(hit.type, hit.id, hit.panel);
           else store.getState().clearSelection();
         },
         dragRow,
@@ -33,6 +43,7 @@ export function Scene3DView() {
 
       const s = store.getState();
       view.setLayers(s.layers);
+      view.setHold(s.hold);
       view.setTime(s.activeDateTime);
       view.setCropTint(s.cropTint);
       view.setSelection(s.selectedEntity);
@@ -43,6 +54,7 @@ export function Scene3DView() {
         if (now.revision !== s.revision) return;
         view.setSteadySky(now.playing && now.timeline === 'season');
         if (now.layout !== before.layout) view.setLayout(now.layout);
+        if (now.hold !== before.hold) view.setHold(now.hold);
         if (now.activeDateTime !== before.activeDateTime) view.setTime(now.activeDateTime);
         if (now.layers !== before.layers) view.setLayers(now.layers);
         if (now.cropTint !== before.cropTint) view.setCropTint(now.cropTint);

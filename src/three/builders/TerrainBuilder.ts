@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import type { DailyLight } from '../../geo/shadeModel';
-import { COUNTRYSIDE_SIZE, paintCountryside, seededRandom } from '../../maps/groundPainter';
+import { countrysideSize, paintCountryside, seededRandom, trackEnds } from '../../maps/groundPainter';
 import { paintDailyLight } from '../../maps/layerSync';
-import type { GroundRect, SiteLayout } from '../../types/platform';
+import { areaOf, boundsOf, gapToLine, isInside } from '../../geo/shapes';
+import type { GroundPoint, GroundRect, SiteLayout } from '../../types/platform';
 import type { SceneAssets } from '../assets';
 import { LodField, type Viewpoint } from '../LodField';
 import type { MaterialSet } from '../materials';
@@ -10,8 +11,14 @@ import type { MaterialSet } from '../materials';
 const GRASS_TILE = 2.4;
 const GRAVEL_TILE = 2.1;
 
-/** Ground height: level on the farm, gentle hills in the distance. */
-export function heightAt(x: number, z: number): number {
+type Spot = [x: number, z: number, size: number];
+
+/**
+ * Ground height: level on the farm, gentle hills in the distance. With the real map around the
+ * field, all of it is drawn level, as most of Bangladesh is.
+ */
+export function heightAt(layout: SiteLayout, x: number, z: number): number {
+  if (layout.site.around) return 0;
   const away = THREE.MathUtils.smoothstep(Math.hypot(x, z), 170, 480);
   const roll =
     Math.sin(x * 0.011 + 1.3) * Math.cos(z * 0.009) +
@@ -29,6 +36,8 @@ export class TerrainBuilder {
   readonly group = new THREE.Group();
   private readonly heatmap: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
   private readonly fields: LodField[] = [];
+  /** Models and pictures that only this ground uses. */
+  private readonly sheets: THREE.Mesh[] = [];
 
   constructor(
     private readonly layout: SiteLayout,
@@ -37,15 +46,16 @@ export class TerrainBuilder {
     anisotropy: number,
   ) {
     const { boundary: b, yard } = layout.site;
-    this.group.add(this.buildLand(anisotropy));
+    this.addSheet(this.buildLand(anisotropy));
     const gravel = materials.ground('gravel', 1);
     gravel.transparent = true;
     gravel.depthWrite = false;
     gravel.polygonOffset = true;
     gravel.polygonOffsetFactor = -2;
-    this.group.add(this.buildTrack(gravel), this.buildYardGround(yard, gravel));
+    this.addSheet(this.buildTrack(gravel), this.buildYardGround(yard, gravel));
     this.plantGrass();
-    this.plantTrees();
+    if (layout.site.around) this.plantWoods();
+    else this.plantTrees();
     this.scatterStones();
 
     this.heatmap = new THREE.Mesh(
@@ -56,7 +66,28 @@ export class TerrainBuilder {
     this.heatmap.renderOrder = 1;
     this.heatmap.position.set((b.minX + b.maxX) / 2, 0.24, (b.minZ + b.maxZ) / 2);
     this.heatmap.visible = false;
-    this.group.add(this.heatmap);
+    this.addSheet(this.heatmap);
+  }
+
+  private addSheet(...sheets: THREE.Mesh[]): void {
+    this.sheets.push(...sheets);
+    this.group.add(...sheets);
+  }
+
+  private heightAt(x: number, z: number): number {
+    return heightAt(this.layout, x, z);
+  }
+
+  dispose(): void {
+    this.group.removeFromParent();
+    for (const field of this.fields) field.dispose();
+    for (const { geometry, material } of this.sheets) {
+      geometry.dispose();
+      const m = material as THREE.MeshStandardMaterial;
+      // The gravel picture is shared with the rest of the scene.
+      if (m.map && m.map !== this.materials.textures.gravel) m.map.dispose();
+      m.dispose();
+    }
   }
 
   update(view: Viewpoint): void {
@@ -77,17 +108,18 @@ export class TerrainBuilder {
 
   /** The painted aerial picture gives the colour from afar; a grass picture adds the blades. */
   private buildLand(anisotropy: number): THREE.Mesh {
-    const geometry = new THREE.PlaneGeometry(COUNTRYSIDE_SIZE, COUNTRYSIDE_SIZE, 140, 140);
+    const size = countrysideSize(this.layout);
+    const geometry = new THREE.PlaneGeometry(size, size, 140, 140);
     geometry.rotateX(-Math.PI / 2);
     const pos = geometry.attributes.position;
-    for (let i = 0; i < pos.count; i++) pos.setY(i, heightAt(pos.getX(i), pos.getZ(i)));
+    for (let i = 0; i < pos.count; i++) pos.setY(i, this.heightAt(pos.getX(i), pos.getZ(i)));
     geometry.computeVertexNormals();
 
     const map = new THREE.CanvasTexture(paintCountryside(this.layout));
     map.colorSpace = THREE.SRGBColorSpace;
     map.anisotropy = anisotropy;
     const { grass, grass_n } = this.materials.textures;
-    grass_n.repeat.setScalar(COUNTRYSIDE_SIZE / GRASS_TILE);
+    grass_n.repeat.setScalar(size / GRASS_TILE);
     const material = new THREE.MeshStandardMaterial({ map, normalMap: grass_n, roughness: 1 });
     material.normalScale.set(0.7, 0.7);
     material.onBeforeCompile = (shader) => {
@@ -114,8 +146,8 @@ export class TerrainBuilder {
     const { road } = this.layout.site;
     const half = (road.maxZ - road.minZ) / 2;
     const across = [-1.18, -1.02, -0.86, -0.62, -0.46, -0.3, -0.12, 0.12, 0.3, 0.46, 0.62, 0.86, 1.02, 1.18];
-    const minX = -330;
-    const steps = 660;
+    const [minX, maxX] = this.layout.site.around ? trackEnds(this.layout) : [-330, 330];
+    const steps = Math.round(maxX - minX);
     const rnd = seededRandom(5);
     return this.buildPatch(material, across.length, steps + 1, (i, j) => {
       const u = across[i];
@@ -127,7 +159,7 @@ export class TerrainBuilder {
       const z = u * half + (rnd() - 0.5) * (a > 0.8 ? 0.5 : 0.12);
       return {
         x,
-        y: heightAt(x, z) + 0.045 - rut * 0.03 + (a < 0.2 ? 0.025 : 0) + rnd() * 0.008,
+        y: this.heightAt(x, z) + 0.045 - rut * 0.03 + (a < 0.2 ? 0.025 : 0) + rnd() * 0.008,
         z,
         shade: (rut ? 0.8 : 0.98) + (rnd() - 0.5) * 0.1,
         // Grass takes hold between the ruts.
@@ -205,7 +237,9 @@ export class TerrainBuilder {
     const flowers: THREE.Matrix4[] = [];
     const flowerColors: THREE.Color[] = [];
     const petals = ['#f4f1e4', '#f2cf3f', '#d9534a', '#8f7fd0'].map((c) => new THREE.Color(c));
+    const taken = this.takenGround();
     const free = (x: number, z: number): boolean =>
+      !taken(x, z) &&
       !beds.some((bed) => inside(bed, x, z, 0.1)) &&
       !inside(yard, x, z, -1.1) &&
       Math.abs(z - (road.minZ + road.maxZ) / 2) > 3.1 &&
@@ -215,7 +249,7 @@ export class TerrainBuilder {
     const q = new THREE.Quaternion();
     const place = (x: number, z: number, s: number): THREE.Matrix4 =>
       new THREE.Matrix4().compose(
-        new THREE.Vector3(x, heightAt(x, z) - 0.01, z),
+        new THREE.Vector3(x, this.heightAt(x, z) - 0.01, z),
         q.setFromAxisAngle(up, rnd() * 6.283),
         new THREE.Vector3(s, s * (0.75 + rnd() * 0.6), s),
       );
@@ -259,11 +293,53 @@ export class TerrainBuilder {
     );
   }
 
+  /** Tells whether a real house, road or pond is at a spot near the field. */
+  private takenGround(): (x: number, z: number) => boolean {
+    const { around, boundary: b } = this.layout.site;
+    if (!around) return () => false;
+    const near = (points: GroundPoint[], pad: number) => {
+      const r = boundsOf(points);
+      return r.maxX > b.minX - pad && r.minX < b.maxX + pad && r.maxZ > b.minZ - pad && r.minZ < b.maxZ + pad;
+    };
+    const shapes = [
+      ...around.houses.map((h) => h.outline),
+      ...around.water.map(([outline]) => outline),
+    ].filter((s) => near(s, 60));
+    const lines = around.ways.filter((w) => near(w.line, 60));
+    return (x, z) =>
+      shapes.some((s) => isInside(s, x, z)) ||
+      lines.some(({ line, width }) =>
+        line.slice(1).some((q, i) => gapToLine({ x, z }, line[i], q) < width / 2 + 0.3),
+      );
+  }
+
+  /** Trees, but only where the real map has a wood. */
+  private plantWoods(): void {
+    const { around, boundary: b, yard } = this.layout.site;
+    const rnd = seededRandom(23);
+    const most = 1400;
+    const reach = 700;
+    const spots: Spot[] = [];
+    const woods = around!.woods.map((rings) => ({ rings, box: boundsOf(rings[0]), area: areaOf(rings[0]) }));
+    for (const { rings, box, area } of woods) {
+      const n = Math.min(most, area / 55);
+      const [w, d] = [box.maxX - box.minX, box.maxZ - box.minZ];
+      for (let i = 0; i < n * ((w * d) / area) && spots.length < most; i++) {
+        const x = box.minX + rnd() * w;
+        const z = box.minZ + rnd() * d;
+        if (Math.hypot(x, z) > reach || !isInside(rings[0], x, z) || rings.slice(1).some((r) => isInside(r, x, z))) continue;
+        if (inside(b, x, z, 7) || inside(yard, x, z, 7)) continue;
+        if (around!.houses.some((h) => inside(h.bounds, x, z, 1.5))) continue;
+        spots.push([x, z, 0.75 + rnd() * 0.6]);
+      }
+    }
+    if (spots.length) this.addTrees([['oak', spots, '#55783a']], rnd);
+  }
+
   /** Hedgerows by the farm, poplars along the track, an olive grove and trees further away. */
   private plantTrees(): void {
     const { boundary: b, yard } = this.layout.site;
     const rnd = seededRandom(23);
-    type Spot = [x: number, z: number, size: number];
     const oaks: Spot[] = [];
     const poplars: Spot[] = [];
     const olives: Spot[] = [];
@@ -297,17 +373,23 @@ export class TerrainBuilder {
       (rnd() < 0.72 ? oaks : poplars).push(spot);
     }
 
-    const kinds: [name: string, spots: Spot[], tint: string][] = [
-      ['oak', oaks, '#5f7a3c'],
-      ['poplar', poplars, '#6f8c44'],
-      ['olive', olives, '#8c9a72'],
-    ];
+    this.addTrees(
+      [
+        ['oak', oaks, '#5f7a3c'],
+        ['poplar', poplars, '#6f8c44'],
+        ['olive', olives, '#8c9a72'],
+      ],
+      rnd,
+    );
+  }
+
+  private addTrees(kinds: [name: string, spots: Spot[], tint: string][], rnd: () => number): void {
     const q = new THREE.Quaternion();
     const up = new THREE.Vector3(0, 1, 0);
     for (const [name, spots, tint] of kinds) {
       const matrices = spots.map(([x, z, s]) =>
         new THREE.Matrix4().compose(
-          new THREE.Vector3(x, heightAt(x, z), z),
+          new THREE.Vector3(x, this.heightAt(x, z), z),
           q.setFromAxisAngle(up, rnd() * 6.283),
           new THREE.Vector3(s, s * (0.9 + rnd() * 0.2), s),
         ),

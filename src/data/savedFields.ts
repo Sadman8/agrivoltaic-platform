@@ -214,6 +214,7 @@ export const readSettings = (): Record<string, FieldSettings> =>
     if (!isObject(v)) return null;
     const settings: FieldSettings = {};
     if (v.realWeather === true) settings.realWeather = true;
+    if (typeof v.realPlace === 'boolean') settings.realPlace = v.realPlace;
     const prices = pricesFrom(v.prices);
     if (prices) settings.prices = prices;
     return settings;

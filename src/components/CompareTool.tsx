@@ -26,15 +26,15 @@ export function CompareTool() {
   const [name, setName] = useState('');
   const [sides, setSides] = useState<[string, string]>([NOW, designs.at(-1)?.id ?? NOW]);
 
-  const { id, climate } = layout.site;
+  const { id, climate, around } = layout.site;
   const layouts = useMemo(() => {
     const list = new Map<string, SiteLayout>();
     for (const d of designs) {
       const changed = fields.map((f) => (f.id === id ? { ...f, ...d.design } : f));
-      list.set(d.id, layoutFor(id, changed, { [id]: d.design }, climate));
+      list.set(d.id, layoutFor(id, changed, { [id]: d.design }, { climate, around }));
     }
     return list;
-  }, [designs, fields, id, climate]);
+  }, [designs, fields, id, climate, around]);
 
   const pick = (side: 0 | 1, value: string) =>
     setSides(([a, b]) => (side === 0 ? [value, b] : [a, value]));

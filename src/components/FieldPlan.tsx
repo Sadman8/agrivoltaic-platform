@@ -1,8 +1,18 @@
+import type { ReactNode } from 'react';
 import { COLORS } from '../maps/layerSync';
-import type { GroundRect, SiteLayout } from '../types/platform';
+import type { GroundPoint, GroundRect, SiteLayout } from '../types/platform';
 
 /** The field from above, north at the top. */
-export function FieldPlan({ layout, className, numbers }: { layout: SiteLayout; className: string; numbers?: boolean }) {
+export function FieldPlan(props: {
+  layout: SiteLayout;
+  className: string;
+  numbers?: boolean;
+  /** Drawn on top, in metres. */
+  children?: ReactNode;
+  /** Called with the place someone clicks. */
+  onPoint?: (at: GroundPoint) => void;
+}) {
+  const { layout, className, numbers, children, onPoint } = props;
   const { boundary: b, outline, road, yard } = layout.site;
   const rect = (r: GroundRect) => ({
     x: r.minX,
@@ -16,7 +26,17 @@ export function FieldPlan({ layout, className, numbers }: { layout: SiteLayout; 
   return (
     <svg
       viewBox={`${b.minX - 2} ${b.minZ - 2} ${east - b.minX + 4} ${south - b.minZ + 4}`}
-      className={`rounded bg-[#93a666] ${className}`}
+      className={`rounded bg-[#93a666] ${onPoint ? 'cursor-crosshair' : ''} ${className}`}
+      onClick={
+        onPoint &&
+        ((e) => {
+          const toField = e.currentTarget.getScreenCTM()?.inverse();
+          if (!toField) return;
+          const { x, y } = new DOMPoint(e.clientX, e.clientY).matrixTransform(toField);
+          const inside = (v: number, low: number, high: number) => Math.max(low, Math.min(high, v));
+          onPoint({ x: inside(x, b.minX, east), z: inside(y, b.minZ, south) });
+        })
+      }
       role="img"
       aria-label="Plan of the field from above, north at the top"
     >
@@ -49,6 +69,7 @@ export function FieldPlan({ layout, className, numbers }: { layout: SiteLayout; 
           )}
         </g>
       ))}
+      {children}
     </svg>
   );
 }

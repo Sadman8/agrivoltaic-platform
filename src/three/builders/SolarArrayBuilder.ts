@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { panelAt, panelOffset } from '../../data/panelHealth';
 import { BAY_LENGTH } from '../../data/panels';
 import { COLORS } from '../../maps/layerSync';
 import type { PanelRow, SiteLayout } from '../../types/platform';
@@ -39,7 +40,9 @@ export class SolarArrayBuilder {
   private angles: number[] = [];
   private readonly marker = new THREE.Group();
   private readonly markerSides: THREE.Mesh[] = [];
+  private readonly panelMarker = new THREE.Group();
   private selectedId: string | null = null;
+  private selectedPanel: number | undefined;
 
   constructor(
     layout: SiteLayout,
@@ -154,14 +157,19 @@ export class SolarArrayBuilder {
     for (const field of this.fixed) field.update(view);
   }
 
-  rowIdForInstance(instanceId: number): string {
+  /** The row and the panel at a point on the glass. */
+  panelUnder(instanceId: number, point: THREE.Vector3): { id: string; panel: number } {
     let r = this.firstBay.length - 1;
     while (this.firstBay[r] > instanceId) r--;
-    return this.rows[r].id;
+    const row = this.rows[r];
+    const bay = instanceId - this.firstBay[r];
+    const middle = panelOffset(row, bay * 2 + 1).dz;
+    return { id: row.id, panel: panelAt(row, point.x - row.center.x, middle) };
   }
 
-  setSelected(id: string | null): void {
+  setSelected(id: string | null, panel?: number): void {
     this.selectedId = id;
+    this.selectedPanel = panel;
     this.placeMarker();
   }
 
@@ -181,6 +189,17 @@ export class SolarArrayBuilder {
       this.markerSides.push(mesh);
     }
     this.marker.add(...this.markerSides);
+    // A thinner white frame around one panel.
+    const white = new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false });
+    const [w, l, s] = [width / 2, BAY_LENGTH, 0.09];
+    for (const side of [-1, 1]) {
+      const long = new THREE.Mesh(new THREE.BoxGeometry(w, s, s), white);
+      long.position.set(0, 0.17, (side * l) / 2);
+      const short = new THREE.Mesh(new THREE.BoxGeometry(s, s, l), white);
+      short.position.set((side * w) / 2, 0.17, 0);
+      this.panelMarker.add(long, short);
+    }
+    this.marker.add(this.panelMarker);
     this.marker.visible = false;
   }
 
@@ -188,7 +207,13 @@ export class SolarArrayBuilder {
     const r = this.rows.findIndex((row) => row.id === this.selectedId);
     this.marker.visible = r >= 0;
     if (r < 0) return;
-    const { center, height, length } = this.rows[r];
+    const { center, height, length, moduleCount } = this.rows[r];
+    const panel = this.selectedPanel && Math.min(this.selectedPanel, moduleCount);
+    this.panelMarker.visible = !!panel;
+    if (panel) {
+      const { dx, dz } = panelOffset(this.rows[r], panel);
+      this.panelMarker.position.set(dx, 0, dz);
+    }
     const [west, east, north, south] = this.markerSides;
     west.scale.z = east.scale.z = length + 0.32;
     north.position.z = -length / 2 - 0.08;

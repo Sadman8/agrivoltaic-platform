@@ -6,6 +6,7 @@ import { adviceFor } from '../data/growthAdvice';
 import { bestPlanting, formatDay, growSeason, yearlyDay } from '../data/growthModel';
 import { LIMITS } from '../data/limits';
 import { knownClimate } from '../data/realWeather';
+import { knownSurroundings } from '../data/surroundings';
 import { groundToLngLat, lngLatToGround } from '../geo/projection';
 import { siteClock } from '../geo/sunPosition';
 import { areaOf } from '../geo/shapes';
@@ -155,25 +156,39 @@ function Plan({ layout }: { layout: SiteLayout }) {
   );
 }
 
-export function FieldDialog({ spec, onClose }: { spec: FieldSpec | null; onClose: () => void }) {
+export function FieldDialog({ spec, start = null, onClose, onSaved }: {
+  /** The field to change, or null for a new one. */
+  spec: FieldSpec | null;
+  /** What the form shows first for a new field. */
+  start?: FieldSpec | null;
+  onClose: () => void;
+  onSaved?: () => void;
+}) {
   const { saveField, removeField } = usePlatformStore();
-  const [first] = useState(() => toDraft(spec));
+  const [first] = useState(() => toDraft(spec ?? start));
   const [draft, setDraft] = useState(first);
   const [locating, setLocating] = useState<'idle' | 'busy' | 'failed'>('idle');
   const [removing, setRemoving] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
-  const [id] = useState(() => spec?.id ?? crypto.randomUUID());
+  const [id] = useState(() => (spec ?? start)?.id ?? crypto.randomUUID());
 
   useEffect(() => dialog.current?.showModal(), []);
 
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) =>
     setDraft((d) => ({ ...d, [key]: value }));
   const realWeather = usePlatformStore((s) => s.settings[id]?.realWeather);
+  const realPlace = usePlatformStore((s) => s.settings[id]?.realPlace ?? true);
   const next = useMemo(() => toSpec(draft, id, spec, first), [draft, id, spec, first]);
   const problem = fieldProblem(next);
   const layout = useMemo(
-    () => (fieldProblem(next) ? null : buildField(next, realWeather ? knownClimate(next) : undefined)),
-    [next, realWeather],
+    () =>
+      fieldProblem(next)
+        ? null
+        : buildField(next, {
+            climate: realWeather ? knownClimate(next) : undefined,
+            around: realPlace ? knownSurroundings(next) : undefined,
+          }),
+    [next, realWeather, realPlace],
   );
   const { corners } = draft;
   const setCorners = (list: LngLat[] | null) =>
@@ -210,6 +225,7 @@ export function FieldDialog({ spec, onClose }: { spec: FieldSpec | null; onClose
     if (problem) return;
     saveField(next);
     onClose();
+    onSaved?.();
   };
 
   const placed = draft.lat.trim() !== '' && draft.lng.trim() !== '';

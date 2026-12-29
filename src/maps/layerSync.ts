@@ -1,3 +1,4 @@
+import { panelOffset } from '../data/panelHealth';
 import type { DailyLight } from '../geo/shadeModel';
 import { rectArea } from '../geo/shapes';
 import type {
@@ -207,11 +208,14 @@ export function middleOf({ strips }: Pick<CropZone, 'strips'>): GroundPoint {
 /** Where an item is and how much ground to show around it, for "zoom to" in either view. */
 export function locateEntity(
   layout: SiteLayout,
-  { type, id }: SelectedEntity,
+  { type, id, panel }: SelectedEntity,
 ): { x: number; y: number; z: number; span: number } | null {
   if (type === 'panel') {
     const row = layout.rows.find((r) => r.id === id);
-    return row ? { ...row.center, y: 2, span: 27 } : null;
+    if (!row) return null;
+    if (!panel) return { ...row.center, y: 2, span: 27 };
+    const { dx, dz } = panelOffset(row, Math.min(panel, row.moduleCount));
+    return { x: row.center.x + dx, z: row.center.z + dz, y: row.height, span: 9 };
   }
   if (type === 'crop_zone') {
     const zone = layout.zones.find((z) => z.id === id);

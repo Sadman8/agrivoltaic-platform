@@ -1,6 +1,6 @@
 import { LocateFixed, X } from 'lucide-react';
 import { useEffect, useMemo } from 'react';
-import { openSpot, spotOf } from '../data/cropLight';
+import { lostToHouses, openSpot, spotOf } from '../data/cropLight';
 import { adviceFor } from '../data/growthAdvice';
 import {
   bestPlanting,
@@ -16,9 +16,10 @@ import { dailyLight } from '../geo/shadeModel';
 import { rectArea } from '../geo/shapes';
 import { siteClock } from '../geo/sunPosition';
 import { usePlatformStore } from '../store/usePlatformStore';
-import type { CropZone, SensorNode, Status, TelemetryFrame } from '../types/platform';
+import type { CropZone, PanelRow, SensorNode, Status, TelemetryFrame } from '../types/platform';
 import { PlantingSelect } from './PlantingSelect';
-import { inputBox, mainButton, Readings, StatusLine } from './Readings';
+import { PanelDetails } from './PanelDetails';
+import { Choices, inputBox, mainButton, Readings, StatusLine } from './Readings';
 import { RowEditor } from './RowEditor';
 import { SeasonShape } from './SeasonShape';
 
@@ -136,6 +137,7 @@ function ZoneDetails({ zone, frame }: { zone: CropZone; frame: TelemetryFrame })
   const reading = frame.zones[zone.id];
   const share = light.zoneShare[zone.id];
   const mol = light.openMol * share;
+  const spot = spotOf(layout, zone);
   const area = Math.round(zone.strips.reduce((sum, s) => sum + rectArea(s), 0));
   const [low, high] = zone.moistureRange;
 
@@ -171,6 +173,9 @@ function ZoneDetails({ zone, frame }: { zone: CropZone; frame: TelemetryFrame })
       <Readings
         rows={[
           ['Share of open-field light', `${Math.round(share * 100)}%`],
+          ...(spot.open
+            ? [['Light kept away by houses', `${Math.round(lostToHouses(dayNumber(date), spot) * 100)}%`] as [string, string]]
+            : []),
           ['Light right now', `${Math.round(reading.par).toLocaleString('en')} µmol/m²/s`],
           ['Plant health (NDVI)', reading.growth.ndvi.toFixed(2)],
           ['Area', `${area.toLocaleString('en')} m²`],
@@ -204,6 +209,25 @@ function SensorDetails({ sensor, frame }: { sensor: SensorNode; frame: Telemetry
   );
 }
 
+/** One panel, or the row it belongs to. */
+function RowDetails({ row, panel, frame }: { row: PanelRow; panel?: number; frame: TelemetryFrame }) {
+  const selectEntity = usePlatformStore((s) => s.selectEntity);
+  return (
+    <>
+      <Choices
+        label="Show"
+        value={panel ? 'panel' : 'row'}
+        options={[
+          { value: 'panel', label: 'One panel' },
+          { value: 'row', label: 'Whole row' },
+        ]}
+        onChange={(to) => selectEntity('panel', row.id, to === 'panel' ? (panel ?? 1) : undefined)}
+      />
+      {panel ? <PanelDetails row={row} panel={panel} frame={frame} /> : <RowEditor row={row} frame={frame} />}
+    </>
+  );
+}
+
 export function InspectorDrawer() {
   const { layout, selectedEntity, telemetry, tool, walking, clearSelection, focusSelection } =
     usePlatformStore();
@@ -221,7 +245,7 @@ export function InspectorDrawer() {
   if (!type || !telemetry) {
     return (
       <p className="pointer-events-none absolute top-3 right-26 hidden max-w-64 rounded-md border border-edge bg-paper/95 px-3 py-2 text-sm shadow-panel md:block">
-        Click a crop or a sensor to see its readings. Click a panel row to change it.
+        Click a crop or a sensor to see its readings. Click a solar panel to see how it works, or to change its row.
       </p>
     );
   }
@@ -249,7 +273,7 @@ export function InspectorDrawer() {
         </button>
       </header>
       <div className="space-y-3 px-4 pt-3 pb-4">
-        {row && <RowEditor row={row} frame={telemetry} />}
+        {row && <RowDetails row={row} panel={selectedEntity.panel} frame={telemetry} />}
         {zone && <ZoneDetails zone={zone} frame={telemetry} />}
         {sensor && <SensorDetails sensor={sensor} frame={telemetry} />}
         <button

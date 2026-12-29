@@ -1,11 +1,11 @@
 import { areaOf, boundsOf, crossesItself, rectArea, rectCorners, stripWithin } from '../geo/shapes';
 import type {
-  Climate,
   CropKind,
   CropZone,
   FieldSpec,
   GroundPoint,
   GroundRect,
+  Real,
   SensorNode,
   SiteLayout,
   TrackerSpec,
@@ -32,12 +32,12 @@ function zoneLooks(kind: CropKind) {
 }
 
 /** Draws up a whole field from the few things a person fills in. */
-export function buildField(spec: FieldSpec, climate?: Climate): SiteLayout {
+export function buildField(spec: FieldSpec, real: Real = {}): SiteLayout {
   const base = spec.shape ? drawnField(spec, spec.shape) : tidyField(spec);
   base.rows = evenRows(base, spec.rowSpacing, spec.panelHeight).map((r) =>
     toRow(r, usualHealth(spec.id, r.id)),
   );
-  return withDesign(base, spec, climate);
+  return withDesign(base, spec, real);
 }
 
 /** Why a drawn outline cannot be used, or null when it can. */

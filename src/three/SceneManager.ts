@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
+import { conditionsOf } from '../data/panelHealth';
+import { turnedTo } from '../data/solarYield';
 import { clearness } from '../data/weather';
 import { dailyLight, rowAngles } from '../geo/shadeModel';
 import { siteClock, sunAt } from '../geo/sunPosition';
@@ -16,6 +18,7 @@ import type { SceneAssets } from './assets';
 import { CropZoneBuilder } from './builders/CropZoneBuilder';
 import { SensorNodeBuilder } from './builders/SensorNodeBuilder';
 import { SolarArrayBuilder } from './builders/SolarArrayBuilder';
+import { SurroundingsBuilder } from './builders/SurroundingsBuilder';
 import { heightAt, TerrainBuilder } from './builders/TerrainBuilder';
 import { YardBuilder } from './builders/YardBuilder';
 import { CameraRig } from './CameraRig';
@@ -41,13 +44,15 @@ export class SceneManager {
   private readonly camera: CameraRig;
   private readonly lighting: LightingRig;
   private readonly materials: MaterialSet;
-  private readonly terrain: TerrainBuilder;
+  private terrain: TerrainBuilder;
+  private place: SurroundingsBuilder | null = null;
   private readonly yard: YardBuilder;
   private readonly solar: SolarArrayBuilder;
   private readonly crops: CropZoneBuilder;
   private readonly sensors: SensorNodeBuilder;
   private readonly picker: RaycastController;
   private readonly walker: Walker;
+  private readonly anisotropy: number;
   private selected: SelectedEntity = { type: null, id: null };
   private readonly monitor: PerformanceMonitor;
   private readonly resizer: ResizeObserver;
@@ -61,6 +66,7 @@ export class SceneManager {
   private layers: LayerVisibility | null = null;
   private tint: CropTint = 'natural';
   private steadySky = false;
+  private hold: number | null = null;
   private frame: TelemetryFrame | null = null;
 
   constructor(
@@ -85,12 +91,13 @@ export class SceneManager {
     container.append(this.renderer.domElement, this.labels.domElement);
     this.monitor = new PerformanceMonitor(this.renderer);
 
-    const anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    this.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
     // Two shadow pictures sit side by side: a sharp one nearby and a wide one behind it.
     const shadowSize = Math.min(3072, Math.floor(this.renderer.capabilities.maxTextureSize / 2));
-    this.materials = new MaterialSet(assets, anisotropy);
+    this.materials = new MaterialSet(assets, this.anisotropy);
     this.lighting = new LightingRig(this.renderer, this.scene, shadowSize);
-    this.terrain = new TerrainBuilder(layout, assets, this.materials, anisotropy);
+    this.terrain = new TerrainBuilder(layout, assets, this.materials, this.anisotropy);
+    this.buildPlace();
     this.yard = new YardBuilder(layout, assets, this.materials);
     this.solar = new SolarArrayBuilder(layout, assets, this.materials);
     this.crops = new CropZoneBuilder(layout, assets, this.materials);
@@ -104,9 +111,10 @@ export class SceneManager {
       this.sensors.group,
     );
 
+    const groundAt = (x: number, z: number) => heightAt(this.layout, x, z);
     this.camera = new CameraRig(
       this.renderer.domElement,
-      heightAt,
+      groundAt,
       (view) => {
         viewLink.current = view;
       },
@@ -133,7 +141,7 @@ export class SceneManager {
     this.walker = new Walker(
       this.renderer.domElement,
       this.camera.camera,
-      heightAt,
+      groundAt,
       () => this.invalidate(),
       () => this.onStopWalking(),
     );
@@ -164,6 +172,14 @@ export class SceneManager {
   setLayout(layout: SiteLayout): void {
     const before = this.layout;
     this.layout = layout;
+    if (layout.site.around !== before.site.around) {
+      // The real map arrived or was switched off: draw other land around the same field.
+      this.terrain.dispose();
+      this.terrain = new TerrainBuilder(layout, this.assets, this.materials, this.anisotropy);
+      this.terrain.setHeatmapVisible(this.layers?.shadeHeatmap ?? false);
+      this.scene.add(this.terrain.group);
+      this.buildPlace();
+    }
     if (layout.rows !== before.rows) {
       this.solar.setRows(layout.rows);
       this.crops.setRows(layout);
@@ -172,17 +188,34 @@ export class SceneManager {
     this.setTime(this.iso);
   }
 
+  /** Real houses, roads and water, when the field has them. */
+  private buildPlace(): void {
+    this.place?.dispose();
+    const { around } = this.layout.site;
+    this.place = around ? new SurroundingsBuilder(this.layout, around, this.materials) : null;
+    if (!this.place) return;
+    this.place.setLamps(this.lighting.lampLevel);
+    this.scene.add(this.place.group);
+  }
+
   setTime(iso: string): void {
     this.iso = iso;
-    const { site, tracker, rows } = this.layout;
+    const { site, tracker, rows } = turnedTo(this.layout, this.hold);
     const sun = sunAt(iso, site.origin);
     const { date, minutes } = siteClock(iso, site.timeZone);
     const cloud = this.steadySky ? FAIR_WEATHER : 1 - clearness(date, minutes, site.climate);
     this.lighting.setSun(sun, cloud, minutes);
     this.materials.setLamps(this.lighting.lampLevel);
+    this.place?.setLamps(this.lighting.lampLevel);
     this.solar.setTilt(rowAngles(sun, rows, tracker));
     this.refreshHeatmap();
     this.invalidate();
+  }
+
+  /** Holds all panels at one angle, in degrees, or lets them follow the sun again. */
+  setHold(hold: number | null): void {
+    this.hold = hold;
+    if (this.iso) this.setTime(this.iso);
   }
 
   /** While the days race past, the same light fair-weather clouds are kept, so nothing flickers. */
@@ -217,7 +250,7 @@ export class SceneManager {
 
   setSelection(selected: SelectedEntity): void {
     this.selected = selected;
-    this.solar.setSelected(selected.type === 'panel' ? selected.id : null);
+    this.solar.setSelected(selected.type === 'panel' ? selected.id : null, selected.panel);
     this.crops.setSelected(selected.type === 'crop_zone' ? selected.id : null);
     this.sensors.setSelected(selected.type === 'sensor' ? selected.id : null);
     this.invalidate();
@@ -265,6 +298,7 @@ export class SceneManager {
     this.walker.dispose();
     this.camera.dispose();
     this.lighting.dispose();
+    this.place?.dispose();
     this.scene.traverse((o) => {
       if (!(o instanceof THREE.Mesh)) return;
       o.geometry.dispose();
@@ -375,16 +409,20 @@ export class SceneManager {
     if (sensorId) return { type: 'sensor', id: sensorId };
     if (zoneId) return { type: 'crop_zone', id: zoneId };
     if (hit.instanceId === undefined) return null;
-    return { type: 'panel', id: this.solar.rowIdForInstance(hit.instanceId) };
+    return { type: 'panel', ...this.solar.panelUnder(hit.instanceId, hit.point) };
   }
 
-  private describe({ type, id }: Hit): string {
+  private describe({ type, id, panel }: Hit): string {
     const { rows, zones, sensors } = this.layout;
     if (type === 'panel') {
       const kw = this.frame?.rowKw[id];
-      const name = rows.find((r) => r.id === id)?.name ?? '';
-      if (this.selected.type === 'panel' && this.selected.id === id) return `${name}: drag to move it`;
-      return kw === undefined ? name : `${name}, ${kw.toFixed(1)} kW`;
+      const row = rows.find((r) => r.id === id);
+      if (!row || !panel) return row?.name ?? '';
+      const name = `Row ${id}, panel ${panel}`;
+      if (this.selected.type === 'panel' && this.selected.id === id) return `${name}. Drag to move the row`;
+      if (kw === undefined) return name;
+      const { health } = conditionsOf(this.layout.site.id, row)[panel - 1];
+      return `${name}: ${Math.round((kw * 1000 * health) / (row.moduleCount * row.health))} W`;
     }
     if (type === 'crop_zone') {
       const { name } = zones.find((z) => z.id === id)!;

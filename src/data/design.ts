@@ -1,13 +1,18 @@
-import type { Climate, CropZone, Design, PanelRow, RowSetup, SiteLayout } from '../types/platform';
+import type { CropZone, Design, PanelRow, Real, RowSetup, SiteLayout } from '../types/platform';
 import { spotOf } from './cropLight';
 import { bestPlanting } from './growthModel';
 import { placeProblem, setupOf, toRow, usualHealth } from './panels';
+import { clearedFor } from './surroundings';
 
-/** Puts a person's own rows and planting days, and the weather, into a field as it was laid out. */
-export function withDesign(base: SiteLayout, design: Design, climate?: Climate): SiteLayout {
+/** Puts a person's own rows and planting days, and what is real, into a field as it was laid out. */
+export function withDesign(base: SiteLayout, design: Design, { climate, around }: Real = {}): SiteLayout {
   const layout: SiteLayout = {
     ...base,
-    site: climate ? { ...base.site, climate } : base.site,
+    site: {
+      ...base.site,
+      ...(climate && { climate }),
+      ...(around && { around: clearedFor(around, base.site) }),
+    },
     rows: design.rows ? standingRows(base, design.rows) : base.rows,
   };
   return { ...layout, zones: plantZones(layout, design.plantingDays) };

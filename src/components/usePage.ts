@@ -12,7 +12,8 @@ export function usePage(title: string, onClose: () => void) {
     const usual = document.title;
     document.title = title;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      // A window on top of the page closes first.
+      if (e.key === 'Escape' && !document.querySelector('dialog[open]')) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => {

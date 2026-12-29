@@ -62,9 +62,9 @@ const solarOnly = new Map<string, number>();
 
 /** Yearly power of the same land when it is filled with panels and nothing has to grow there. */
 function mostPower(layout: SiteLayout): number {
-  const { origin, climate, outline } = layout.site;
+  const { origin, climate, around, outline } = layout.site;
   const beds = layout.zones.filter((z) => z.underPanels).map((z) => z.strips);
-  const key = JSON.stringify([origin, climate?.key, outline, beds]);
+  const key = JSON.stringify([origin, climate?.key, around?.key, outline, beds]);
   let kwh = solarOnly.get(key);
   if (kwh === undefined) {
     const rows = evenRows(layout, CLOSEST_TRIED, ROW_LIMITS.height[0]).map((r) =>

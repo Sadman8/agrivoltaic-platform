@@ -1,11 +1,11 @@
 import { rectCorners } from '../geo/shapes';
 import type {
-  Climate,
   CropZone,
   Design,
   FieldSpec,
   LngLat,
   PanelRow,
+  Real,
   SensorNode,
   SiteLayout,
   TrackerSpec,
@@ -280,10 +280,10 @@ export function layoutFor(
   fields: FieldSpec[],
   /** What was changed in the sample fields. */
   sampleDesigns: Record<string, Design> = {},
-  climate?: Climate,
+  real: Real = {},
 ): SiteLayout {
   const spec = fields.find((f) => f.id === id);
-  if (spec) return buildField(spec, climate);
-  if (id === tetulia.id) return buildField({ ...tetulia, ...sampleDesigns[id] }, climate);
-  return withDesign(demo, sampleDesigns[DEMO_ID] ?? {}, climate);
+  if (spec) return buildField(spec, real);
+  if (id === tetulia.id) return buildField({ ...tetulia, ...sampleDesigns[id] }, real);
+  return withDesign(demo, sampleDesigns[DEMO_ID] ?? {}, real);
 }

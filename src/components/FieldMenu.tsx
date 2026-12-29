@@ -1,4 +1,4 @@
-import { ChevronDown, Plus } from 'lucide-react';
+import { ChevronDown, Keyboard, MapPinPlus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { SAMPLES } from '../data/siteApi';
 import { usePlatformStore } from '../store/usePlatformStore';
@@ -7,7 +7,7 @@ import { FieldDialog } from './FieldDialog';
 
 /** The field's name doubles as the menu for switching, adding and editing fields. */
 export function FieldMenu() {
-  const { layout, fields, notSaved, openField } = usePlatformStore();
+  const { layout, fields, notSaved, openField, openTool } = usePlatformStore();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<FieldSpec | 'new' | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -101,12 +101,23 @@ export function FieldMenu() {
               type="button"
               onClick={() => {
                 setOpen(false);
-                setEditing('new');
+                openTool('earth');
               }}
               className="flex w-full items-center gap-2 rounded px-2.5 py-2 text-left font-medium text-accent hover:bg-mist"
             >
-              <Plus className="size-4" aria-hidden="true" />
-              Add a field
+              <MapPinPlus className="size-4" aria-hidden="true" />
+              Add a field on the Earth map
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                setEditing('new');
+              }}
+              className="flex w-full items-center gap-2 rounded px-2.5 py-2 text-left hover:bg-mist"
+            >
+              <Keyboard className="size-4 text-slate" aria-hidden="true" />
+              Type in where the field is
             </button>
           </div>
         </div>

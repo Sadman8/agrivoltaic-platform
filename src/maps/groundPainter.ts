@@ -1,7 +1,11 @@
+import { AROUND } from '../data/surroundings';
 import type { SiteLayout } from '../types/platform';
+import { paintPlace } from './placePainter';
+
+const MADE_UP_SIZE = 1000;
 
 /** Side length of the painted countryside around the farm, in metres. */
-export const COUNTRYSIDE_SIZE = 1000;
+export const countrysideSize = ({ site }: SiteLayout): number => (site.around ? AROUND * 2 : MADE_UP_SIZE);
 
 /** Small seeded random generator, so the scenery is the same on every visit. */
 export function seededRandom(seed: number): () => number {
@@ -20,11 +24,13 @@ let painted: { key: string; canvas: HTMLCanvasElement } | null = null;
 
 /** Aerial picture of the neighbouring fields. North is at the top. Shared by both views. */
 export function paintCountryside(layout: SiteLayout): HTMLCanvasElement {
-  const { origin, boundary, yard } = layout.site;
-  const key = JSON.stringify([origin, boundary]);
+  const { origin, boundary, yard, around } = layout.site;
+  const key = JSON.stringify([origin, boundary, around?.key]);
   if (painted?.key === key) return painted.canvas;
-  const px = 2048;
-  const scale = px / COUNTRYSIDE_SIZE;
+  const size = countrysideSize(layout);
+  // The real map reaches twice as far, and small roads need sharp edges. Phones get by with less.
+  const px = around && window.innerWidth >= 768 ? 4096 : 2048;
+  const scale = px / size;
   const canvas = document.createElement('canvas');
   canvas.width = px;
   canvas.height = px;
@@ -33,6 +39,41 @@ export function paintCountryside(layout: SiteLayout): HTMLCanvasElement {
   const { lat, lng } = origin;
   const rnd = seededRandom(Math.round(lat * 1000 + lng * 100));
 
+  if (around) paintPlace(ctx, around, size, scale, rnd);
+  else paintPlots(ctx, px, rnd);
+
+  // The farm's own grassland and the lane that leads to it.
+  ctx.fillStyle = '#93a666';
+  const { minX, minZ, maxZ } = boundary;
+  const maxX = Math.max(boundary.maxX, yard.maxX);
+  const half = size / 2;
+  ctx.fillRect(
+    (half + minX - 16) * scale,
+    (half + minZ - 15) * scale,
+    (maxX - minX + 34) * scale,
+    (maxZ - minZ + 30) * scale,
+  );
+  ctx.fillStyle = '#c9bfa9';
+  const [west, east] = around ? trackEnds(layout) : [-half, half];
+  ctx.fillRect((half + west) * scale, (half - 3) * scale, (east - west) * scale, 6 * scale);
+
+  // Fine speckle, so close-up ground does not look like flat paint.
+  for (let i = 0; i < (px / 2048) ** 2 * 26000; i++) {
+    ctx.fillStyle = rnd() > 0.5 ? 'rgba(40,50,20,0.10)' : 'rgba(255,255,225,0.10)';
+    ctx.fillRect(rnd() * px, rnd() * px, 2, 2);
+  }
+
+  painted = { key, canvas };
+  return canvas;
+}
+
+/** How far the field's own track goes when real roads are around: just past its gates. */
+export function trackEnds({ site: { boundary, yard } }: SiteLayout): [west: number, east: number] {
+  return [boundary.minX - 9, Math.max(boundary.maxX, yard.maxX) + 9];
+}
+
+/** Fields of a made-up countryside. */
+function paintPlots(ctx: CanvasRenderingContext2D, px: number, rnd: () => number): void {
   ctx.fillStyle = '#8fa062';
   ctx.fillRect(0, 0, px, px);
 
@@ -82,27 +123,4 @@ export function paintCountryside(layout: SiteLayout): HTMLCanvasElement {
       ctx.stroke();
     }
   }
-
-  // The farm's own grassland and the lane that leads to it.
-  ctx.fillStyle = '#93a666';
-  const { minX, minZ, maxZ } = boundary;
-  const maxX = Math.max(boundary.maxX, yard.maxX);
-  const half = COUNTRYSIDE_SIZE / 2;
-  ctx.fillRect(
-    (half + minX - 16) * scale,
-    (half + minZ - 15) * scale,
-    (maxX - minX + 34) * scale,
-    (maxZ - minZ + 30) * scale,
-  );
-  ctx.fillStyle = '#c9bfa9';
-  ctx.fillRect(0, 497 * scale, px, 6 * scale);
-
-  // Fine speckle, so close-up ground does not look like flat paint.
-  for (let i = 0; i < 26000; i++) {
-    ctx.fillStyle = rnd() > 0.5 ? 'rgba(40,50,20,0.10)' : 'rgba(255,255,225,0.10)';
-    ctx.fillRect(rnd() * px, rnd() * px, 2, 2);
-  }
-
-  painted = { key, canvas };
-  return canvas;
 }

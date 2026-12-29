@@ -5,6 +5,8 @@ export type EntityType = 'panel' | 'crop_zone' | 'sensor';
 export interface SelectedEntity {
   type: EntityType | null;
   id: string | null;
+  /** One panel of a row, counted from its north end; left out for the whole row. */
+  panel?: number;
 }
 
 export interface LayerVisibility {
@@ -56,6 +58,43 @@ export interface Climate {
   clear: number[];
 }
 
+/** A real house near a field, as it stands on the map. */
+export interface House {
+  outline: GroundPoint[];
+  bounds: GroundRect;
+  height: number;
+  /** A number between 0 and 1 of its own, which picks the look that nobody knows. */
+  luck: number;
+}
+
+/** Real houses, roads and water around a field. Shapes list their outline first, then their holes. */
+export interface Surroundings {
+  /** Place and field, so results with other surroundings are never mixed up. */
+  key: string;
+  houses: House[];
+  /** How many of the houses have an estimated height. */
+  guessed: number;
+  /** Houses that are tall or near enough to shade the field. */
+  shading: House[];
+  /** Houses left out because the field stands there. */
+  inField: number;
+  ways: { line: GroundPoint[]; kind: WayKind; width: number; paved: boolean }[];
+  streams: { line: GroundPoint[]; width: number }[];
+  water: GroundPoint[][][];
+  woods: GroundPoint[][][];
+  greens: GroundPoint[][][];
+  sands: GroundPoint[][][];
+  wetlands: GroundPoint[][][];
+}
+
+export type WayKind = 'motorway' | 'main' | 'street' | 'service' | 'track' | 'path' | 'rail';
+
+/** What is really known about a place, instead of made up. */
+export interface Real {
+  climate?: Climate;
+  around?: Surroundings;
+}
+
 export interface SiteInfo {
   id: string;
   name: string;
@@ -70,6 +109,8 @@ export interface SiteInfo {
   yard: GroundRect;
   /** Left out while the app makes up its own weather. */
   climate?: Climate;
+  /** Left out while the app makes up its own countryside. */
+  around?: Surroundings;
 }
 
 /** What all panel rows share, and the usual spacing and height. All lengths in metres. */
@@ -235,6 +276,8 @@ export interface Prices {
 /** Choices about a field that are not part of its design. */
 export interface FieldSettings {
   realWeather?: boolean;
+  /** False when someone does not want the real map around the field. */
+  realPlace?: boolean;
   prices?: Prices;
 }
 

@@ -1,5 +1,6 @@
 import { shadedShare } from '../geo/shadeModel';
 import { rectArea } from '../geo/shapes';
+import { bedSkylines, hiddenShare } from '../geo/skyline';
 import { siteClock, sunAt } from '../geo/sunPosition';
 import type {
   CropZone,
@@ -11,7 +12,7 @@ import type {
 } from '../types/platform';
 import { spotOf } from './cropLight';
 import { growthOn } from './growthModel';
-import { rowYields } from './solarYield';
+import { rowYields, turnedTo } from './solarYield';
 import { airTemperature, humidity, irradianceAt, PAR_PER_WATT } from './weather';
 
 const IRRIGATION_START = 360; // 06:00
@@ -44,7 +45,13 @@ function readSensor(
 }
 
 /** Works out every reading on the site for one moment in time. */
-export function frameAt(iso: string, layout: SiteLayout, noise = 0): TelemetryFrame {
+export function frameAt(
+  iso: string,
+  layout: SiteLayout,
+  noise = 0,
+  /** Angle the panels are held at, in degrees; null while they follow the sun. */
+  hold: number | null = null,
+): TelemetryFrame {
   const { site, tracker, rows } = layout;
   const { climate } = site;
   const { date, minutes } = siteClock(iso, site.timeZone);
@@ -53,7 +60,7 @@ export function frameAt(iso: string, layout: SiteLayout, noise = 0): TelemetryFr
   const wobble = 1 + noise * 0.012;
   const airTempC = airTemperature(date, minutes, site.origin.lat, climate) + noise * 0.1;
 
-  const { angles, perKw } = rowYields(sun, light, airTempC, layout);
+  const { angles, perKw } = rowYields(sun, light, airTempC, turnedTo(layout, hold));
   const rowKw: Record<string, number> = {};
   const rowTiltDeg: Record<string, number> = {};
   let powerKw = 0;
@@ -71,7 +78,8 @@ export function frameAt(iso: string, layout: SiteLayout, noise = 0): TelemetryFr
   let underArea = 0;
   for (const zone of layout.zones) {
     const spot = spotOf(layout, zone);
-    const lit = rows.length ? 1 - shadedShare(zone.strips, sun, rows, angles, tracker.width) : 1;
+    const below = rows.length ? 1 - shadedShare(zone.strips, sun, rows, angles, tracker.width) : 1;
+    const lit = below * (1 - hiddenShare(bedSkylines(site.around, zone.strips), sun));
     const par = (light.direct * lit + light.diffuse * spot.sky) * PAR_PER_WATT * wobble;
     if (zone.underPanels) {
       const area = zone.strips.reduce((sum, s) => sum + rectArea(s), 0);
@@ -122,6 +130,7 @@ export class TelemetrySocket {
   constructor(
     private readonly layout: SiteLayout,
     private readonly onFrame: (frame: TelemetryFrame) => void,
+    private readonly hold: () => number | null,
   ) {}
 
   open(iso: string): void {
@@ -139,6 +148,6 @@ export class TelemetrySocket {
   }
 
   private push(noise: number): void {
-    this.onFrame(frameAt(this.iso, this.layout, noise));
+    this.onFrame(frameAt(this.iso, this.layout, noise, this.hold()));
   }
 }

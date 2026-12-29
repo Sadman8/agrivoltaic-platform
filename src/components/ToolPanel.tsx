@@ -1,11 +1,16 @@
 import { X } from 'lucide-react';
-import { useCallback, useEffect } from 'react';
+import { lazy, Suspense, useCallback, useEffect } from 'react';
 import { isPage, usePlatformStore } from '../store/usePlatformStore';
 import { CompareTool } from './CompareTool';
+import { Control } from './Control';
 import { LayoutTool } from './LayoutTool';
 import { MoneyTool } from './MoneyTool';
-import { Report } from './Report';
+import { Pests } from './Pests';
+import { Reports } from './Reports';
 import { Research } from './Research';
+
+// The map library is only downloaded once someone opens the map.
+const Earth = lazy(() => import('./Earth'));
 
 const PANELS = {
   layout: { title: 'Best layout', Tool: LayoutTool },
@@ -29,7 +34,16 @@ export function ToolPanel() {
   }, [tool, close]);
 
   if (!tool) return null;
-  if (tool === 'report') return <Report onClose={close} />;
+  if (tool === 'earth') {
+    return (
+      <Suspense fallback={<p role="status" className="fixed inset-0 z-50 grid place-items-center bg-paper">Loading the map</p>}>
+        <Earth onClose={close} />
+      </Suspense>
+    );
+  }
+  if (tool === 'control') return <Control onClose={close} />;
+  if (tool === 'pests') return <Pests onClose={close} />;
+  if (tool === 'report') return <Reports onClose={close} />;
   if (tool === 'research') return <Research onClose={close} />;
   const { title, Tool } = PANELS[tool];
   return (

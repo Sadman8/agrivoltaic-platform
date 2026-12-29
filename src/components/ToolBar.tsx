@@ -1,12 +1,16 @@
-import { Banknote, BookOpen, Columns2, FileText, LayoutGrid, Redo2, Undo2, type LucideIcon } from 'lucide-react';
+import { Banknote, BookOpen, Bug, Columns2, Earth, FileText, LayoutGrid, Redo2, SlidersHorizontal, Undo2, type LucideIcon } from 'lucide-react';
 import { useEffect } from 'react';
+import { useAlerts } from '../store/useControlStore';
 import { isPage, usePlatformStore, type Tool } from '../store/usePlatformStore';
 
 const TOOLS: { tool: Tool; label: string; Icon: LucideIcon }[] = [
+  { tool: 'earth', label: 'Earth map', Icon: Earth },
+  { tool: 'control', label: 'Control', Icon: SlidersHorizontal },
+  { tool: 'pests', label: 'Pests', Icon: Bug },
+  { tool: 'report', label: 'Reports', Icon: FileText },
   { tool: 'layout', label: 'Best layout', Icon: LayoutGrid },
   { tool: 'money', label: 'Money', Icon: Banknote },
   { tool: 'compare', label: 'Compare', Icon: Columns2 },
-  { tool: 'report', label: 'Report', Icon: FileText },
   { tool: 'research', label: 'Research', Icon: BookOpen },
 ];
 
@@ -57,14 +61,26 @@ export function StepButtons() {
   );
 }
 
-/** The planning tools: a rail beside the field, or a bar above it on a phone. */
+/** How many things need attention now or soon. */
+function Badge() {
+  const count = useAlerts().filter((a) => a.level !== 'later').length;
+  if (!count) return null;
+  return (
+    <span className="absolute top-1 left-1/2 ml-1.5 min-w-4.5 rounded-full bg-alert px-1 text-center text-xs leading-4.5 font-semibold text-on-accent">
+      {count}
+      <span className="sr-only"> to look at</span>
+    </span>
+  );
+}
+
+/** The tools: a rail beside the field, or a bar above it on a phone. */
 export function ToolRail() {
   const open = usePlatformStore((s) => s.tool);
   const openTool = usePlatformStore((s) => s.openTool);
   return (
     <nav
-      aria-label="Planning tools"
-      className="flex shrink-0 gap-1 border-b border-line bg-paper p-1 md:absolute md:top-3 md:right-3 md:w-20 md:flex-col md:rounded-md md:border md:border-edge md:shadow-panel"
+      aria-label="Tools"
+      className="flex shrink-0 gap-1 overflow-x-auto border-b border-line bg-paper p-1 md:absolute md:top-3 md:right-3 md:w-20 md:flex-col md:rounded-md md:border md:border-edge md:max-h-[calc(100%-1.5rem)] md:overflow-x-hidden md:overflow-y-auto md:shadow-panel"
     >
       {TOOLS.map(({ tool, label, Icon }) => (
         <button
@@ -72,12 +88,13 @@ export function ToolRail() {
           type="button"
           aria-pressed={open === tool}
           onClick={() => openTool(open === tool ? null : tool)}
-          className={`flex flex-1 flex-col items-center gap-1 rounded px-1 py-1.5 text-xs whitespace-nowrap md:py-2.5 ${
+          className={`relative flex min-w-[4.4rem] flex-1 shrink-0 flex-col items-center gap-1 rounded px-1 py-1.5 text-xs whitespace-nowrap md:min-w-0 md:flex-none md:py-2 ${
             open === tool ? 'bg-accent/15 font-medium text-accent' : 'text-slate hover:bg-mist hover:text-ink'
           }`}
         >
           <Icon className="size-4.5" strokeWidth={1.75} aria-hidden="true" />
           {label}
+          {tool === 'control' && <Badge />}
         </button>
       ))}
     </nav>

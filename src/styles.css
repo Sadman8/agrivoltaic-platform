@@ -31,21 +31,6 @@
   --shadow-panel: 0 8px 28px rgb(0 0 0 / 0.45);
 }
 
-/* The report is a sheet of paper, so it keeps light colours. */
-.report {
-  color-scheme: light;
-  --color-ink: #15202b;
-  --color-slate: #4a5a6a;
-  --color-paper: #ffffff;
-  --color-raise: #ffffff;
-  --color-mist: #e6eaee;
-  --color-line: #d3dae1;
-  --color-edge: #c3ccd5;
-  --color-accent: #0b7f74;
-  --color-on-accent: #ffffff;
-  --color-chart: #0f9b8e;
-}
-
 @layer base {
   html,
   body {
@@ -253,6 +238,49 @@
   font-weight: 400;
 }
 
+/* Earth map: fields as pins with their names */
+.field-pin {
+  display: grid;
+  justify-items: center;
+  max-width: 11rem;
+  color: var(--color-ink);
+  font: 500 0.75rem/1.35 var(--font-sans);
+}
+
+.field-pin span {
+  max-width: 100%;
+  padding: 2px 7px;
+  overflow: hidden;
+  border: 1px solid var(--color-accent);
+  border-radius: 4px;
+  background: rgb(9 14 20 / 0.92);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.field-pin::after {
+  width: 2px;
+  height: 12px;
+  background: var(--color-accent);
+  content: '';
+}
+
+.field-pin:hover span,
+.field-pin-open span {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.earth .maplibregl-canvas:focus-visible {
+  outline-offset: -2px;
+}
+
+@media (width < 48rem) {
+  .earth .maplibregl-ctrl-bottom-right {
+    bottom: 47%;
+  }
+}
+
 /* Corners of a field that is being drawn */
 .shape-corner {
   width: 18px;
@@ -264,10 +292,32 @@
   cursor: grab;
 }
 
-/* The report on paper: only the page itself, in its real colours */
+/* The report on paper: every part of it, in light colours */
 @media print {
   @page {
     margin: 12mm;
+  }
+
+  .report {
+    color-scheme: light;
+    --color-ink: #15202b;
+    --color-slate: #4a5a6a;
+    --color-paper: #ffffff;
+    --color-raise: #ffffff;
+    --color-mist: #e6eaee;
+    --color-line: #d3dae1;
+    --color-edge: #c3ccd5;
+    --color-accent: #0b7f74;
+    --color-on-accent: #ffffff;
+    --color-alert: #b3261e;
+    --color-sun: #9a6200;
+    --color-chart: #0f9b8e;
+    --color-chart-other: #7b8a99;
+    position: static;
+    overflow: visible;
+    background: #fff;
+    font-size: 10pt;
+    print-color-adjust: exact;
   }
 
   html,
@@ -275,35 +325,31 @@
     height: auto;
     overflow: visible;
     background: #fff;
+    /* A dark scheme would also colour the margins of the paper. */
+    color-scheme: light;
   }
 
   body:has(.report) #root,
-  .report-buttons {
+  .report .page-bar,
+  .report .print-hide {
     display: none;
   }
 
-  .report {
-    position: static;
-    overflow: visible;
-    background: #fff;
-    print-color-adjust: exact;
+  .report .report-part {
+    display: block;
   }
 
-  .report-page {
-    max-width: none;
-    margin: 0;
-    padding: 0;
-    box-shadow: none;
-    font-size: 11pt;
+  .report .report-part + .report-part {
+    break-before: page;
   }
 
-  .report-block,
-  .report-page li,
-  .report-page tr {
+  .report .report-block,
+  .report li,
+  .report tr {
     break-inside: avoid;
   }
 
-  .report-page h2 {
+  .report :is(h2, h3) {
     break-after: avoid;
   }
 }

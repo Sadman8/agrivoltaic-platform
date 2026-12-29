@@ -18,8 +18,8 @@ export const WEATHER_SOURCE = { name: 'Open-Meteo.com', url: 'https://open-meteo
 const climates = readClimates();
 
 /** About one kilometre: close enough for weather, and it does not give away the exact field. */
-const placeOf = ({ lat, lng }: LngLat) => ({ lat: lat.toFixed(2), lng: lng.toFixed(2) });
-const nameOf = (at: LngLat) => {
+export const placeOf = ({ lat, lng }: LngLat) => ({ lat: lat.toFixed(2), lng: lng.toFixed(2) });
+export const nameOf = (at: LngLat) => {
   const { lat, lng } = placeOf(at);
   return `${lat},${lng}`;
 };

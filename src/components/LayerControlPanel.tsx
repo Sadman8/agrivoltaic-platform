@@ -9,6 +9,7 @@ import {
 } from '../maps/layerSync';
 import { usePlatformStore } from '../store/usePlatformStore';
 import type { CropTint, LayerVisibility } from '../types/platform';
+import { PlaceSwitch } from './PlaceSwitch';
 import { WeatherSwitch } from './WeatherSwitch';
 
 const LAYERS: { key: keyof LayerVisibility; label: string }[] = [
@@ -98,6 +99,7 @@ export function LayerControlPanel() {
             </div>
           )}
           {scale && <Legend scale={scale} />}
+          <PlaceSwitch />
           <WeatherSwitch />
         </div>
       )}

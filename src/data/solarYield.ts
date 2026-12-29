@@ -1,7 +1,43 @@
 import { neighboursOf, rowAngles, shadeFromNeighbour } from '../geo/shadeModel';
+import { hiddenShare, meanSky, rowSkylines } from '../geo/skyline';
 import { sunAtMoment, type SunState } from '../geo/sunPosition';
 import type { Climate, LngLat, SiteLayout } from '../types/platform';
 import { airTemperature, irradianceAt, type Irradiance } from './weather';
+
+/** What reaches the glass of a panel at some angle, and what it makes of it. */
+export function onGlass(
+  sun: SunState,
+  light: Irradiance,
+  airTempC: number,
+  angle: number,
+  /** Share of the glass in direct sunlight. */
+  lit: number,
+  /** Share of the sky that houses leave free. */
+  sky = 1,
+): { watts: number; glassTemp: number; perKw: number } {
+  const facing = Math.max(0, sun.direction.x * Math.sin(angle) + sun.direction.y * Math.cos(angle));
+  // Sunlight landing on the tilted panels, W/m2.
+  const watts = light.beam * facing * lit + ((light.diffuse * (1 + Math.cos(angle))) / 2) * sky;
+  const glassTemp = airTempC + watts * 0.028;
+  const perKw = Math.max(0, (watts / 1000) * (1 - 0.0035 * (glassTemp - 25)) * 0.9);
+  return { watts, glassTemp, perKw };
+}
+
+const turned = new WeakMap<SiteLayout, { hold: number; layout: SiteLayout }>();
+
+/**
+ * The field with every row that can turn held at one angle, in degrees. Used while someone holds
+ * the panels from the control panel; the design itself stays as it is.
+ */
+export function turnedTo(layout: SiteLayout, hold: number | null): SiteLayout {
+  if (hold === null) return layout;
+  const before = turned.get(layout);
+  if (before?.hold === hold) return before.layout;
+  const rows = layout.rows.map((r) => (r.tilt === 'sun' ? { ...r, tilt: hold } : r));
+  const held = { ...layout, rows };
+  turned.set(layout, { hold, layout: held });
+  return held;
+}
 
 /** Power that each row makes for every kilowatt it is rated at, before dirt and faults. */
 export function rowYields(
@@ -10,15 +46,14 @@ export function rowYields(
   airTempC: number,
   layout: SiteLayout,
 ): { angles: number[]; perKw: number[] } {
-  const { rows, tracker } = layout;
+  const { rows, tracker, site } = layout;
+  const houses = rowSkylines(site.around, rows);
   const angles = rowAngles(sun, rows, tracker);
   const perKw = angles.map((angle, i) => {
-    // Sunlight landing on the tilted panels, W/m2.
-    const facing = Math.max(0, sun.direction.x * Math.sin(angle) + sun.direction.y * Math.cos(angle));
     const lit = 1 - shadeFromNeighbour(sun, rows, angles, tracker.width, i);
-    const onPanel = light.beam * facing * lit + (light.diffuse * (1 + Math.cos(angle))) / 2;
-    const cellTemp = airTempC + onPanel * 0.028;
-    return Math.max(0, (onPanel / 1000) * (1 - 0.0035 * (cellTemp - 25)) * 0.9);
+    if (!houses) return onGlass(sun, light, airTempC, angle, lit).perKw;
+    const sunny = lit * (1 - hiddenShare(houses[i], sun));
+    return onGlass(sun, light, airTempC, angle, sunny, meanSky(houses[i])).perKw;
   });
   return { angles, perKw };
 }
@@ -77,7 +112,8 @@ const known = new WeakMap<SiteLayout['rows'], { layout: SiteLayout; value: Yearl
 export function yearlyPower(layout: SiteLayout): YearlyPower {
   const { rows, site } = layout;
   const before = known.get(rows);
-  if (before && before.layout.site.climate === site.climate) return before.value;
+  const then = before?.layout.site;
+  if (before && then?.climate === site.climate && then?.around === site.around) return before.value;
   neighboursOf(rows);
   const months = new Array<number>(12).fill(0);
   const sums = new Float64Array(rows.length);

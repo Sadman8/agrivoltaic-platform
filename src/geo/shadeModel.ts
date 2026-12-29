@@ -1,6 +1,7 @@
 import { irradianceAt, PAR_PER_WATT } from '../data/weather';
 import type { GroundRect, PanelRow, SiteLayout, TrackerSpec } from '../types/platform';
 import { isInside, rectArea } from './shapes';
+import { castHouseShadows, skyBesideHouses } from './skyline';
 import { siteTimeToIso, sunAt, type SunState } from './sunPosition';
 
 const DEG = Math.PI / 180;
@@ -99,6 +100,18 @@ export function shadeFromNeighbour(
     Math.max(me.center.z - me.length / 2, z - other.length / 2);
   if (along <= 0) return 0;
   return Math.min(1, across / (2 * hi)) * Math.min(1, along / me.length);
+}
+
+/** The side of a row that its neighbour's shade reaches first. */
+export function shadedSide(sun: SunState, rows: PanelRow[], angles: number[], i: number): 'east' | 'west' {
+  const { x: sx, y: sy } = sun.direction;
+  const { east, west } = neighboursOf(rows)[i];
+  const j = sx > 0 ? east : west;
+  if (j < 0) return sx > 0 ? 'east' : 'west';
+  // Seen from the sun: does the east edge lie on the side where the other row is?
+  const eastEdge = Math.cos(angles[i]) * sy + Math.sin(angles[i]) * sx;
+  const other = (rows[j].center.x - rows[i].center.x) * sy - (rows[j].height - rows[i].height) * sx;
+  return eastEdge > 0 === other > 0 ? 'east' : 'west';
 }
 
 const COLUMN = 0.5;
@@ -212,7 +225,7 @@ export interface DailyLight {
 const CELL = 1;
 const STEP_MIN = 20;
 let cached: { date: string; layout: SiteLayout; value: DailyLight } | null = null;
-let sky: { rows: PanelRow[]; bounds: GroundRect; view: Float32Array } | null = null;
+let sky: { rows: PanelRow[]; around: string; view: Float32Array } | null = null;
 
 /** Traces the sun across one whole day and adds up the light reaching every square metre. */
 export function dailyLight(date: string, layout: SiteLayout): DailyLight {
@@ -220,6 +233,7 @@ export function dailyLight(date: string, layout: SiteLayout): DailyLight {
 
   const { site, tracker, rows, zones } = layout;
   const b = site.boundary;
+  const around = site.around?.shading.length ? site.around : null;
   const nx = Math.round((b.maxX - b.minX) / CELL);
   const nz = Math.round((b.maxZ - b.minZ) / CELL);
   const direct = new Float32Array(nx * nz);
@@ -261,19 +275,25 @@ export function dailyLight(date: string, layout: SiteLayout): DailyLight {
         for (let iz = j0; iz <= j1; iz++) shadedAt[iz * nx + ix] = step;
       }
     });
+    if (around) castHouseShadows(around, sun, b, nx, nz, (cell) => (shadedAt[cell] = step));
     for (let i = 0; i < direct.length; i++) if (shadedAt[i] !== step) direct[i] += light.direct;
   }
 
-  if (sky?.rows !== rows || sky.view.length !== nx * nz) {
+  const aroundKey = around?.key ?? '';
+  if (sky?.rows !== rows || sky.around !== aroundKey || sky.view.length !== nx * nz) {
+    const beside = around && skyBesideHouses(around, b, nx, nz);
     const view = new Float32Array(nx * nz);
     for (let iz = 0; iz < nz; iz++) {
       for (let ix = 0; ix < nx; ix++) {
         const x = b.minX + (ix + 0.5) * CELL;
         const z = b.minZ + (iz + 0.5) * CELL;
-        view[iz * nx + ix] = isInside(site.outline, x, z) ? skyView(x, z, rows, tracker.width) : -1;
+        const cell = iz * nx + ix;
+        view[cell] = isInside(site.outline, x, z)
+          ? skyView(x, z, rows, tracker.width) * (beside ? beside[cell] : 1)
+          : -1;
       }
     }
-    sky = { rows, bounds: b, view };
+    sky = { rows, around: aroundKey, view };
   }
 
   const total = directSum + diffuseSum || 1;

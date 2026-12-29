@@ -57,6 +57,40 @@ export function holdsRect(outline: GroundPoint[], r: GroundRect): boolean {
   });
 }
 
+/** Metres between two rectangles; 0 when they touch. */
+export function rectGap(a: GroundRect, b: GroundRect): number {
+  return Math.hypot(
+    Math.max(0, a.minX - b.maxX, b.minX - a.maxX),
+    Math.max(0, a.minZ - b.maxZ, b.minZ - a.maxZ),
+  );
+}
+
+/** Metres from a point to the straight line between two others. */
+export function gapToLine(p: GroundPoint, a: GroundPoint, b: GroundPoint): number {
+  const [dx, dz] = [b.x - a.x, b.z - a.z];
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / (dx * dx + dz * dz || 1)));
+  return Math.hypot(p.x - a.x - t * dx, p.z - a.z - t * dz);
+}
+
+/** True when a line comes into an outline, or closer to it than `room` metres. */
+export function lineIsNear(line: GroundPoint[], outline: GroundPoint[], room: number): boolean {
+  if (line.some((p) => isInside(outline, p.x, p.z))) return true;
+  return line.slice(1).some((b, i) => {
+    const a = line[i];
+    return outline.some((c, k) => {
+      const d = outline[(k + 1) % outline.length];
+      return (
+        cross(a, b, c, d) ||
+        gapToLine(a, c, d) < room || gapToLine(b, c, d) < room || gapToLine(c, a, b) < room
+      );
+    });
+  });
+}
+
+/** True when two shapes overlap, or come closer to each other than `room` metres. */
+export const isNear = (a: GroundPoint[], b: GroundPoint[], room: number): boolean =>
+  isInside(a, b[0].x, b[0].z) || lineIsNear([...a, a[0]], b, room);
+
 function turn(a: GroundPoint, b: GroundPoint, c: GroundPoint): number {
   return Math.sign((b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x));
 }

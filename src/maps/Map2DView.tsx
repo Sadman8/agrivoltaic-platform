@@ -3,6 +3,8 @@ import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { useEffect, useRef } from 'react';
+import { panelAt, panelOffset } from '../data/panelHealth';
+import { BAY_LENGTH } from '../data/panels';
 import { dragRow } from '../data/rowEdits';
 import { groundToLngLat, lngLatToGround, rectToRing, spanToZoom, zoomToSpan } from '../geo/projection';
 import { dailyLight } from '../geo/shadeModel';
@@ -17,7 +19,7 @@ import type {
   SelectedEntity,
   SiteLayout,
 } from '../types/platform';
-import { COUNTRYSIDE_SIZE, paintCountryside } from './groundPainter';
+import { countrysideSize, paintCountryside } from './groundPainter';
 import {
   bedColor,
   COLORS,
@@ -96,10 +98,18 @@ function mapPieces(layout: SiteLayout) {
     );
   }
 
-  function selectionFeatures({ type, id }: SelectedEntity): FeatureCollection {
+  function selectionFeatures({ type, id, panel }: SelectedEntity): FeatureCollection {
     if (type === 'panel') {
       const row = layout.rows.find((r) => r.id === id);
-      return collection(row ? [rectFeature(rowRect(row, 0.4))] : []);
+      if (!row) return collection([]);
+      const list = [rectFeature(rowRect(row, 0.4))];
+      if (panel) {
+        const { dx, dz } = panelOffset(row, Math.min(panel, row.moduleCount));
+        const [x, z] = [row.center.x + dx, row.center.z + dz];
+        const [w, l] = [layout.tracker.width / 4, BAY_LENGTH / 2];
+        list.push(rectFeature({ minX: x - w, maxX: x + w, minZ: z - l, maxZ: z + l }));
+      }
+      return collection(list);
     }
     if (type === 'crop_zone') {
       const zone = layout.zones.find((z) => z.id === id);
@@ -123,17 +133,20 @@ function mapPieces(layout: SiteLayout) {
     return paintDailyLight(dailyLight(siteClock(iso, timeZone).date, layout)).toDataURL();
   }
 
+  const countryside = () => {
+    const half = countrysideSize(layout) / 2;
+    return {
+      url: paintCountryside(layout).toDataURL('image/jpeg', 0.86),
+      coordinates: corners({ minX: -half, maxX: half, minZ: -half, maxZ: half }),
+    };
+  };
+
   function buildStyle(s: PlatformState): maplibregl.StyleSpecification {
-    const half = COUNTRYSIDE_SIZE / 2;
     const geojson = (data: FeatureCollection) => ({ type: 'geojson' as const, data });
     return {
       version: 8,
       sources: {
-        countryside: {
-          type: 'image',
-          url: paintCountryside(layout).toDataURL('image/jpeg', 0.86),
-          coordinates: corners({ minX: -half, maxX: half, minZ: -half, maxZ: half }),
-        },
+        countryside: { type: 'image', ...countryside() },
         street: {
           type: 'raster',
           tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
@@ -214,7 +227,7 @@ function mapPieces(layout: SiteLayout) {
     };
   }
 
-  return { buildStyle, rowFeatures, zoneFeatures, sensorFeatures, selectionFeatures, lightPicture };
+  return { buildStyle, countryside, rowFeatures, zoneFeatures, sensorFeatures, selectionFeatures, lightPicture };
 }
 
 const PICK_ORDER: [string, EntityType][] = [
@@ -295,7 +308,10 @@ export default function Map2DView() {
     };
     map.on('click', (e) => {
       const hit = pick(e.point);
-      if (hit) store.getState().selectEntity(hit.type, hit.id);
+      const row = hit?.type === 'panel' && store.getState().layout.rows.find((r) => r.id === hit.id);
+      const at = lngLatToGround(e.lngLat, origin);
+      const panel = row ? panelAt(row, at.x - row.center.x, at.z - row.center.z) : undefined;
+      if (hit) store.getState().selectEntity(hit.type, hit.id, panel);
       else store.getState().clearSelection();
     });
 
@@ -399,6 +415,9 @@ export default function Map2DView() {
       applyLight(store.getState());
       setData('rows', pieces.rowFeatures());
       setData('selection', pieces.selectionFeatures(store.getState().selectedEntity));
+      if (store.getState().layout.site.around !== layout.site.around) {
+        (map.getSource('countryside') as maplibregl.ImageSource).updateImage(pieces.countryside());
+      }
 
       unsubscribe = store.subscribe((now, before) => {
         // A different field gets a new map; this one is about to go.
@@ -407,6 +426,9 @@ export default function Map2DView() {
           // Another design of the same field: only the rows and what depends on them change.
           pieces = mapPieces(now.layout);
           lightDate = '';
+          if (now.layout.site.around !== before.layout.site.around) {
+            (map.getSource('countryside') as maplibregl.ImageSource).updateImage(pieces.countryside());
+          }
           setData('rows', pieces.rowFeatures());
           setData('selection', pieces.selectionFeatures(now.selectedEntity));
           applyLight(now);

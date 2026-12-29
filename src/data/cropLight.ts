@@ -5,6 +5,7 @@ import {
   shadedShare,
   trackerAngle,
 } from '../geo/shadeModel';
+import { bedSkylines, hiddenShare, meanSky } from '../geo/skyline';
 import { sunAtMoment, type SunState } from '../geo/sunPosition';
 import type { Climate, CropZone, LngLat, PanelRow, SiteLayout } from '../types/platform';
 import { irradianceAt, PAR_PER_WATT } from './weather';
@@ -33,6 +34,8 @@ export interface Spot {
   sky: number;
   /** Share of the ground that lies straight below panels. */
   covered: number;
+  /** The same ground without panels, when houses shade that too. */
+  open?: Spot;
   /** Results that depend on this light, kept so they are worked out once. */
   notes: Map<string, unknown>;
 }
@@ -112,9 +115,9 @@ function spotsOf(layout: SiteLayout): Map<string, Spot> {
   const known = byLayout.get(layout);
   if (known) return known;
   const { site, rows, zones, tracker } = layout;
-  const { origin, climate } = site;
+  const { origin, climate, around } = site;
   const beds = zones.map((z) => z.strips.map((s) => `${s.minX},${s.maxX},${s.minZ},${s.maxZ}`).join('_'));
-  const key = `${placeKey(origin, climate)}|${rows.map(rowText).join(';')}|${beds.join(';')}`;
+  const key = `${placeKey(origin, climate)}|${around?.key ?? ''}|${rows.map(rowText).join(';')}|${beds.join(';')}`;
   let spots = byContent.get(key);
   if (!spots) {
     spots = new Map();
@@ -128,7 +131,10 @@ function spotsOf(layout: SiteLayout): Map<string, Spot> {
         return away < SHADOW_REACH ? [i] : [];
       });
     });
-    const shades = zones.map((_, i) => (near[i].length ? new Float32Array(table.length).fill(1) : null));
+    const houses = zones.map((zone) => bedSkylines(around, zone.strips));
+    const dark = () => new Float32Array(table.length).fill(1);
+    const shades = zones.map((_, i) => (near[i].length || houses[i].length ? dark() : null));
+    const opens = houses.map((list) => (list.length ? dark() : null));
     const nearRows = near.map((list) => list.map((i) => rows[i]));
     const nearAngles = near.map((list) => new Float64Array(list.length));
     table.forEach((sun, t) => {
@@ -140,17 +146,28 @@ function spotsOf(layout: SiteLayout): Map<string, Spot> {
         const shade = shades[k];
         if (!shade) return;
         near[k].forEach((r, n) => (nearAngles[k][n] = angles[r]));
-        shade[t] = shadedShare(zone.strips, sun, nearRows[k], nearAngles[k], width);
+        const hidden = hiddenShare(houses[k], sun);
+        const open = opens[k];
+        if (open) open[t] = hidden;
+        const below = shadedShare(zone.strips, sun, nearRows[k], nearAngles[k], width);
+        shade[t] = 1 - (1 - below) * (1 - hidden);
       });
     });
     zones.forEach((zone, k) => {
-      const sky = meanSkyView(zone.strips, nearRows[k], width);
+      const besideHouses = meanSky(houses[k]);
+      const sky = meanSkyView(zone.strips, nearRows[k], width) * besideHouses;
+      const place = { origin, climate, covered: 0 };
+      const open: Spot | undefined = opens[k]
+        ? { ...place, shade: opens[k], sky: besideHouses, notes: new Map() }
+        : undefined;
+      if (open) open.open = open;
       spots!.set(zone.id, {
         origin,
         climate,
         shade: shades[k],
         sky,
         covered: coverage(zone, rows, width),
+        open,
         notes: new Map(),
       });
     });
@@ -180,7 +197,8 @@ export const spotOf = (layout: SiteLayout, zone: Pick<CropZone, 'id'>): Spot =>
   spotsOf(layout).get(zone.id)!;
 
 /** The same place without any panels. */
-export function openSpot({ origin, climate }: Pick<Spot, 'origin' | 'climate'>): Spot {
+export function openSpot({ origin, climate, open }: Pick<Spot, 'origin' | 'climate' | 'open'>): Spot {
+  if (open) return open;
   const key = placeKey(origin, climate);
   let spot = openSpots.get(key);
   if (!spot) {
@@ -194,6 +212,10 @@ export function openSpot({ origin, climate }: Pick<Spot, 'origin' | 'climate'>):
 /** Plant light over one whole day on the same ground without panels, in mol/m2. */
 export const openLightOn = (day: number, spot: Spot): number =>
   sunDay(day, spot.origin, spot.climate).open;
+
+/** Share of the light on one day that houses keep away, from 0 to 1. */
+export const lostToHouses = (day: number, { open }: Spot): number =>
+  open ? 1 - lightOn(day, open) / (openLightOn(day, open) || 1) : 0;
 
 /** Plant light over one whole day, in mol/m2. Days are counted from 1 January 1970. */
 export function lightOn(day: number, spot: Spot): number {

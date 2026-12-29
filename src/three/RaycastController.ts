@@ -4,6 +4,8 @@ import type { EntityType, GroundPoint } from '../types/platform';
 export interface Hit {
   type: EntityType;
   id: string;
+  /** One panel of a row, counted from its north end. */
+  panel?: number;
 }
 
 /** Lets a person take hold of something and pull it over the ground. */

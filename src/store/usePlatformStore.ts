@@ -1,6 +1,8 @@
 import { create } from 'zustand';
+import { readControls } from '../data/control';
 import { designOf } from '../data/design';
 import { fetchClimate, knownClimate } from '../data/realWeather';
+import { fetchSurroundings, knownSurroundings } from '../data/surroundings';
 import {
   readDesigns,
   readFields,
@@ -18,7 +20,6 @@ import { frameAt } from '../data/telemetrySocket';
 import { siteClock, siteTimeToIso } from '../geo/sunPosition';
 import { openingView, viewLink } from '../maps/layerSync';
 import type {
-  Climate,
   CropTint,
   Design,
   EntityType,
@@ -26,6 +27,7 @@ import type {
   FieldSpec,
   LayerVisibility,
   Prices,
+  Real,
   RowSetup,
   SavedDesign,
   SelectedEntity,
@@ -34,11 +36,12 @@ import type {
   ViewMode,
 } from '../types/platform';
 
-export type Tool = 'layout' | 'money' | 'compare' | 'report' | 'research';
+export type Tool = 'earth' | 'control' | 'pests' | 'layout' | 'money' | 'compare' | 'report' | 'research';
 
-/** These two open as a whole page instead of beside the field. */
-export const isPage = (tool: Tool | null): tool is 'report' | 'research' =>
-  tool === 'report' || tool === 'research';
+/** These open as a whole page instead of beside the field. */
+export type Page = 'earth' | 'control' | 'pests' | 'report' | 'research';
+const PAGES: readonly string[] = ['earth', 'control', 'pests', 'report', 'research'] satisfies Page[];
+export const isPage = (tool: Tool | null): tool is Page => tool !== null && PAGES.includes(tool);
 
 export interface PlatformState {
   /** The field on screen. */
@@ -58,6 +61,8 @@ export interface PlatformState {
   past: Design[];
   future: Design[];
   weather: 'idle' | 'loading' | 'failed';
+  /** The real map around the open field. */
+  surroundings: 'idle' | 'loading' | 'failed';
   viewMode: ViewMode;
   /** ISO-8601 moment that drives the sun, the shadows and every reading. */
   activeDateTime: string;
@@ -65,6 +70,8 @@ export interface PlatformState {
   timeline: 'day' | 'season';
   playing: boolean;
   selectedEntity: SelectedEntity;
+  /** Angle that all panels are held at from the control panel; null while they follow the sun. */
+  hold: number | null;
   /** Why the last move or change of a row was not possible. */
   rowProblem: string | null;
   tool: Tool | null;
@@ -93,9 +100,13 @@ export interface PlatformState {
   removeDesign: (id: string) => void;
   openDesign: (id: string) => void;
   setRealWeather: (on: boolean) => Promise<void>;
+  /** Gets the real map around the open field, unless it is there already or not wanted. */
+  loadSurroundings: () => Promise<void>;
+  setRealPlace: (on: boolean) => void;
   /** Without prices the examples count again. */
   setPrices: (prices?: Prices) => void;
-  selectEntity: (type: EntityType, id: string) => void;
+  selectEntity: (type: EntityType, id: string, panel?: number) => void;
+  setHold: (hold: number | null) => void;
   clearSelection: () => void;
   openTool: (tool: Tool | null) => void;
   setWalking: (walking: boolean) => void;
@@ -117,15 +128,23 @@ const MOST_STEPS = 100;
 const ONE_GO = 1200;
 let lastEdit = { key: '', at: 0 };
 
-function climateOf(id: string, { fields, settings }: Kept): Climate | undefined {
-  if (!settings[id]?.realWeather) return undefined;
+/** The first sample is a made-up farm, so real houses only stand around it when someone asks. */
+export const wantsRealPlace = ({ settings }: Pick<Kept, 'settings'>, id: string): boolean =>
+  settings[id]?.realPlace ?? id !== DEMO_ID;
+
+/** What is known already about the place of a field. */
+function realOf(id: string, kept: Kept): Real {
+  const { fields, settings } = kept;
   const place = fields.find((f) => f.id === id) ?? (SAMPLES.find((s) => s.id === id) ?? SAMPLES[0]).origin;
-  return knownClimate(place);
+  return {
+    climate: settings[id]?.realWeather ? knownClimate(place) : undefined,
+    around: wantsRealPlace(kept, id) ? knownSurroundings(place) : undefined,
+  };
 }
 
 const open = (id: string, kept: Kept): SiteLayout => {
   const known = isSample(id) || kept.fields.some((f) => f.id === id) ? id : DEMO_ID;
-  return layoutFor(known, kept.fields, kept.sampleDesigns, climateOf(known, kept));
+  return layoutFor(known, kept.fields, kept.sampleDesigns, realOf(known, kept));
 };
 
 const kept: Kept = {
@@ -143,8 +162,10 @@ function entering(s: PlatformState, id: string, fields: FieldSpec[]): Partial<Pl
   const activeDateTime = siteTimeToIso(date, minutes, layout.site.timeZone);
   viewLink.current = openingView(layout);
   writeOpenField(layout.site.id);
+  const hold = readControls()[layout.site.id]?.hold ?? null;
   return {
     layout,
+    hold,
     fields,
     activeDateTime,
     revision: s.revision + 1,
@@ -153,9 +174,10 @@ function entering(s: PlatformState, id: string, fields: FieldSpec[]): Partial<Pl
     past: [],
     future: [],
     weather: 'idle',
+    surroundings: 'idle',
     rowProblem: null,
     selectedEntity: NOTHING,
-    telemetry: frameAt(activeDateTime, layout),
+    telemetry: frameAt(activeDateTime, layout, 0, hold),
   };
 }
 
@@ -171,7 +193,7 @@ export const hasOwnRows = (s: PlatformState): boolean => designNow(s).rows !== u
 
 /** Puts a design into the open field and keeps it, without starting the views afresh. */
 function redesigned(s: PlatformState, design: Design): Partial<PlatformState> {
-  const { id, climate } = s.layout.site;
+  const { id } = s.layout.site;
   let { fields, sampleDesigns } = s;
   let saved: boolean;
   if (fields.some((f) => f.id === id)) {
@@ -181,7 +203,7 @@ function redesigned(s: PlatformState, design: Design): Partial<PlatformState> {
     sampleDesigns = { ...sampleDesigns, [id]: design };
     saved = writeSampleDesign(id, design);
   }
-  const layout = layoutFor(id, fields, sampleDesigns, climate);
+  const layout = layoutFor(id, fields, sampleDesigns, realOf(id, s));
   const { type, id: chosen } = s.selectedEntity;
   const gone = type === 'panel' && !layout.rows.some((r) => r.id === chosen);
   return {
@@ -191,7 +213,7 @@ function redesigned(s: PlatformState, design: Design): Partial<PlatformState> {
     notSaved: !saved,
     rowProblem: null,
     selectedEntity: gone ? NOTHING : s.selectedEntity,
-    telemetry: frameAt(s.activeDateTime, layout),
+    telemetry: frameAt(s.activeDateTime, layout, 0, s.hold),
   };
 }
 
@@ -216,6 +238,13 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
     return { settings, notSaved: !writeSettings(settings) };
   };
 
+  /** The open field again, with what is known about its place now. */
+  const afresh = (s: PlatformState): Partial<PlatformState> => {
+    const { id } = s.layout.site;
+    const layout = layoutFor(id, s.fields, s.sampleDesigns, realOf(id, s));
+    return { layout, telemetry: frameAt(s.activeDateTime, layout, 0, s.hold) };
+  };
+
   return {
     ...kept,
     layout: firstLayout,
@@ -225,12 +254,14 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
     past: [],
     future: [],
     weather: 'idle',
+    surroundings: 'idle',
     viewMode: '3d',
     // Opens on a midsummer morning, when the shade pattern is easiest to read.
     activeDateTime: siteTimeToIso('2026-06-21', 10 * 60, firstLayout.site.timeZone),
     timeline: 'day',
     playing: false,
     selectedEntity: NOTHING,
+    hold: readControls()[firstLayout.site.id]?.hold ?? null,
     rowProblem: null,
     tool: null,
     walking: false,
@@ -302,29 +333,52 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
       }),
     setRealWeather: async (on) => {
       const { site } = get().layout;
-      const use = (s: PlatformState, climate: Climate | undefined): Partial<PlatformState> => {
-        const layout = layoutFor(site.id, s.fields, s.sampleDesigns, climate);
-        return { layout, telemetry: frameAt(s.activeDateTime, layout) };
+      const use = (s: PlatformState): Partial<PlatformState> => {
+        const change = setting(s, { realWeather: on });
+        return { ...change, ...afresh({ ...s, ...change }), weather: 'idle' };
       };
       if (!on) {
-        set((s) => ({ ...setting(s, { realWeather: false }), ...use(s, undefined), weather: 'idle' }));
+        set(use);
         return;
       }
       const { revision } = get();
       set({ weather: 'loading' });
       try {
-        const climate = await fetchClimate(site.origin);
+        await fetchClimate(site.origin);
         // Someone may have opened another field, or changed their mind, while it was on its way.
         if (get().revision !== revision || get().weather !== 'loading') return;
-        set((s) => ({ ...setting(s, { realWeather: true }), ...use(s, climate), weather: 'idle' }));
+        set(use);
       } catch (error) {
         console.warn('Past weather could not be loaded', error);
         if (get().revision === revision) set({ weather: 'failed' });
       }
     },
+    loadSurroundings: async () => {
+      const { layout: { site }, revision } = get();
+      if (!wantsRealPlace(get(), site.id) || site.around || get().surroundings === 'loading') return;
+      set({ surroundings: 'loading' });
+      try {
+        await fetchSurroundings(site.origin);
+        // Someone may have opened another field while the map was on its way.
+        if (get().revision !== revision) return;
+        set((s) => ({ ...afresh(s), surroundings: 'idle' }));
+      } catch (error) {
+        console.warn('The real map could not be loaded', error);
+        if (get().revision === revision) set({ surroundings: 'failed' });
+      }
+    },
+    setRealPlace: (on) => {
+      set((s) => {
+        const change = setting(s, { realPlace: on });
+        return { ...change, ...afresh({ ...s, ...change }) };
+      });
+      if (get().surroundings === 'failed') set({ surroundings: 'idle' });
+      void get().loadSurroundings();
+    },
     setPrices: (prices) => set((s) => setting(s, { prices })),
-    selectEntity: (type, id) =>
-      set({ selectedEntity: { type, id }, rowProblem: null, tool: null }),
+    selectEntity: (type, id, panel) =>
+      set({ selectedEntity: { type, id, panel }, rowProblem: null, tool: null }),
+    setHold: (hold) => set({ hold }),
     clearSelection: () => set({ selectedEntity: NOTHING, rowProblem: null }),
     openTool: (tool) => set({ tool }),
     setWalking: (walking) => set({ walking }),
