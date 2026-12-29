@@ -55,7 +55,7 @@ export class SolarArrayBuilder {
     this.boxGeometry = new THREE.BoxGeometry(MODEL_WIDTH, 0.12, BAY_LENGTH);
     this.buildMarker(width);
     this.bars = new THREE.InstancedMesh(
-      new THREE.BoxGeometry(width + 0.3, 0.3, 0.3),
+      new THREE.BoxGeometry(width + 0.1, 0.16, 0.16),
       new THREE.MeshBasicMaterial({ toneMapped: false }),
       MOST_BARS,
     );
@@ -165,6 +165,10 @@ export class SolarArrayBuilder {
   setMarks(off: string[], wet: string[]): void {
     this.marks = this.rows.map(({ id }) => (wet.includes(id) ? WET : off.includes(id) ? OFF : null));
     this.placeBars();
+  }
+
+  showMarks(on: boolean): void {
+    this.bars.visible = on;
   }
 
   private placeBars(): void {

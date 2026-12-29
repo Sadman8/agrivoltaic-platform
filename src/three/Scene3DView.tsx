@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { usePlatformStore } from '../store/usePlatformStore';
+import { controlsNow, setupOf, useControlStore } from '../store/useControlStore';
+import { isPage, usePlatformStore } from '../store/usePlatformStore';
 import { dragRow } from '../data/rowEdits';
 import { allTurns } from '../data/turns';
 import { loadAssets } from './assets';
@@ -35,7 +36,11 @@ export function Scene3DView() {
         store.getState().layout,
         assets,
         (hit) => {
-          if (hit) store.getState().selectEntity(hit.type, hit.id, hit.panel);
+          if (hit) {
+            store.getState().selectEntity(hit.type, hit.id, hit.panel);
+            // Small things are easier to understand from close by.
+            if (hit.type === 'sensor' || hit.type === 'trouble') store.getState().focusSelection();
+          }
           else store.getState().clearSelection();
         },
         dragRow,
@@ -50,8 +55,14 @@ export function Scene3DView() {
       view.setCropTint(s.cropTint);
       view.setSelection(s.selectedEntity);
       if (s.telemetry) view.setTelemetry(s.telemetry);
+      const control = () => view.setControls(controlsNow(), setupOf(store.getState().layout.site.id));
+      control();
+      view.setCovered(isPage(s.tool));
+      const unsaid = useControlStore.subscribe((now, before) => {
+        if (now.controls !== before.controls && store.getState().revision === s.revision) control();
+      });
 
-      unsubscribe = store.subscribe((now, before) => {
+      const unseen = store.subscribe((now, before) => {
         // A different field gets a new scene; this one is about to go.
         if (now.revision !== s.revision) return;
         view.setSteadySky(now.playing && now.timeline === 'season');
@@ -62,13 +73,22 @@ export function Scene3DView() {
         if (now.cropTint !== before.cropTint) view.setCropTint(now.cropTint);
         if (now.telemetry && now.telemetry !== before.telemetry) view.setTelemetry(now.telemetry);
         if (now.selectedEntity !== before.selectedEntity) view.setSelection(now.selectedEntity);
-        if (now.focusRequest !== before.focusRequest) view.focusOn(now.selectedEntity);
         if (now.walking !== before.walking) view.setWalking(now.walking);
         if (now.viewMode !== before.viewMode) {
           view.setActive(now.viewMode === '3d');
           if (now.viewMode === '3d') view.enterFromMap();
         }
+        if (now.focusRequest !== before.focusRequest) view.focusOn(now.selectedEntity);
+        if (now.tool !== before.tool) {
+          view.setCovered(isPage(now.tool));
+          // The battery and the pump may have been changed on their own pages.
+          control();
+        }
       });
+      unsubscribe = () => {
+        unseen();
+        unsaid();
+      };
 
       await view.prepare();
       if (cancelled) return;

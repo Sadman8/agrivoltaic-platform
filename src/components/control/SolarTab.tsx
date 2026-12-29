@@ -11,6 +11,7 @@ import { NumberBox, SureButton, Switch } from '../ControlParts';
 import { Section } from '../PageFrame';
 import { Choices, mainButton, quietButton, Readings, Slider } from '../Readings';
 import { RowBoard } from './RowBoard';
+import { TroublesOf } from './Troubles';
 
 const kw = (n: number) => `${n >= 100 ? Math.round(n).toLocaleString('en') : n.toFixed(1)} kW`;
 
@@ -208,6 +209,7 @@ export function SolarTab(props: TabProps) {
       <Rows {...props} />
       <div className="grid min-w-0 gap-4">
         <Main {...props} />
+        <TroublesOf sort="wire" {...props} />
         <PowerUseBox {...props} />
       </div>
     </div>

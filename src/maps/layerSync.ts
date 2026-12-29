@@ -1,3 +1,4 @@
+import { equipmentOf } from '../data/equipment';
 import { panelOffset } from '../data/panelHealth';
 import type { DailyLight } from '../geo/shadeModel';
 import { rectArea } from '../geo/shapes';
@@ -206,6 +207,9 @@ export function middleOf({ strips }: Pick<CropZone, 'strips'>): GroundPoint {
 }
 
 /** Where an item is and how much ground to show around it, for "zoom to" in either view. */
+/** How much of the yard fits in the view around each machine, in metres. */
+const MACHINE_SPANS = { cabin: 9, battery: 7, box: 4, transformer: 8, pole: 16, tank: 9, pump: 4 };
+
 export function locateEntity(
   layout: SiteLayout,
   { type, id, panel }: SelectedEntity,
@@ -221,10 +225,19 @@ export function locateEntity(
     const zone = layout.zones.find((z) => z.id === id);
     return zone ? { ...middleOf(zone), y: 0, span: 34 } : null;
   }
+  if (type === 'machine') {
+    const places = equipmentOf(layout);
+    const spot = places[id as keyof typeof MACHINE_SPANS];
+    return { x: spot.x, z: spot.z, y: 1.2, span: MACHINE_SPANS[id as keyof typeof MACHINE_SPANS] };
+  }
+  // Cameras and troubles come from the control panel, so whoever asks for those looks there.
+  if (type !== 'sensor') return null;
   const sensor = layout.sensors.find((s) => s.id === id);
+  const own = equipmentOf(layout).own[id ?? ''];
+  if (own) return { x: own.x, z: own.z, y: own.y + 0.4, span: 2.6 };
   if (!sensor) return null;
   const tall = sensor.kind === 'weather';
-  return { ...sensor.position, y: tall ? 2.6 : 1, span: tall ? 7 : 3.4 };
+  return { ...sensor.position, y: tall ? 2.6 : 0.6, span: tall ? 7 : 3 };
 }
 
 /** What to show when a field is opened: nearly all of it. */

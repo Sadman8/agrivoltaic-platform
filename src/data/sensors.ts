@@ -2,7 +2,7 @@ import { siteClock, sunAt } from '../geo/sunPosition';
 import { shadedShare } from '../geo/shadeModel';
 import { bedSkylines, hiddenShare } from '../geo/skyline';
 import type { SiteLayout } from '../types/platform';
-import { dustMean, OWN_SENSORS, soilsAt, type Controls, type Point } from './control';
+import { DIRTY, dustMean, OWN_SENSORS, soilsAt, unheard, waterNow, type Controls, type Point } from './control';
 import { spotOf } from './cropLight';
 import { rowYields } from './solarYield';
 import { airTemperature, hash01, irradianceAt, PAR_PER_WATT } from './weather';
@@ -12,7 +12,7 @@ import { airTemperature, hash01, irradianceAt, PAR_PER_WATT } from './weather';
  * same calculation as the rest of the app, and the soil from the pretend sensors.
  */
 
-export type SensorSort = 'soil' | 'light' | 'weather' | 'level' | 'salt' | 'power' | 'dust';
+export type SensorSort = 'soil' | 'light' | 'weather' | 'level' | 'salt' | 'flow' | 'pressure' | 'power' | 'dust';
 
 export interface FieldSensor {
   id: string;
@@ -37,6 +37,8 @@ const UNITS: Record<SensorSort, [unit: string, digits: number]> = {
   weather: ['°C', 1],
   level: ['cm', 0],
   salt: ['dS/m', 1],
+  flow: ['L/min', 0],
+  pressure: ['bar', 1],
   power: ['kW', 0],
   dust: ['%', 1],
 };
@@ -54,6 +56,8 @@ export function sensorsOf(layout: SiteLayout): FieldSensor[] {
     ...layout.sensors.map((s) => make(s.id, s.name, s.kind, { battery: s.batteryPct, works: s.online, zoneId: s.zoneId, inField: true })),
     make(OWN_SENSORS.level, 'Water depth sensor', 'level', { battery: 83 }),
     make(OWN_SENSORS.salt, 'Salt sensor at the pump', 'salt', {}),
+    make(OWN_SENSORS.flow, 'Flow meter at the pump', 'flow', {}),
+    make(OWN_SENSORS.pressure, 'Pressure gauge at the pump', 'pressure', {}),
     ...(layout.rows.length ? [make(OWN_SENSORS.power, 'Power meter', 'power', {}), make(OWN_SENSORS.dust, 'Dust sensor on the panels', 'dust', { battery: 71 })] : []),
   ];
   known.set(layout.sensors, list);
@@ -86,8 +90,17 @@ function exampleSoil(first: number, at: string, start: string, timeZone: string)
   return first + wave(at) - wave(start);
 }
 
-/** What a sensor said at one moment. */
+/** Values that cannot be true, for a sensor that went wrong. */
+const NONSENSE: Record<SensorSort, number> = { soil: 97, light: 9999, weather: 85, level: 480, salt: 45, flow: 9000, pressure: 25, power: -50, dust: 100 };
+
+/** What a sensor said at one moment, also when it is dirty or wrong. */
 export function valueAt(sensor: FieldSensor, at: string, c: Controls, layout: SiteLayout): number {
+  const trouble = c.troubles.find((t) => t.target === sensor.id && t.at <= at);
+  if (trouble?.kind === 'wrong') return NONSENSE[sensor.sort];
+  return trueAt(sensor, at, c, layout) * (trouble?.kind === 'dirty' ? DIRTY : 1);
+}
+
+function trueAt(sensor: FieldSensor, at: string, c: Controls, layout: SiteLayout): number {
   const { site, tracker, rows } = layout;
   const { sort, zoneId } = sensor;
   const [before, after] = around(c.past, at);
@@ -104,6 +117,7 @@ export function valueAt(sensor: FieldSensor, at: string, c: Controls, layout: Si
   }
   if (sort === 'level') return live ? c.readings.level : (before ?? after)?.level ?? c.readings.level;
   if (sort === 'salt') return live ? c.readings.salt : (before ?? after)?.salt ?? c.readings.salt;
+  if (sort === 'flow' || sort === 'pressure') return live ? waterNow(c, layout, at)[sort] : (before?.[sort] ?? 0);
   if (sort === 'dust') return live ? dustMean(c, layout, at) : before ? before.dust : Math.max(0, after?.dust ?? c.dust.percent);
 
   const { date, minutes } = siteClock(at, site.timeZone);
@@ -140,8 +154,9 @@ export function historyOf(sensor: FieldSensor, span: Span, now: string, c: Contr
   const step = minutes * 60_000;
   const end = Math.floor(Date.parse(now) / step) * step;
   const list: Reading[] = [];
+  const broken = !c.sensorsOff.includes(sensor.id) && unheard(c, sensor.id) ? c.troubles.find((t) => t.target === sensor.id)!.at : null;
   const add = (at: string) => {
-    const off = !sensor.works || (around(c.past, at)[0]?.silent ?? []).includes(sensor.id);
+    const off = !sensor.works || (broken !== null && at >= broken) || (around(c.past, at)[0]?.silent ?? []).includes(sensor.id);
     list.push({ at, value: off ? null : valueAt(sensor, at, c, layout) });
   };
   for (let t = end - days * 86_400_000; t <= end; t += step) {

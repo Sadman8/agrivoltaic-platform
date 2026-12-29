@@ -8,7 +8,7 @@ interface Pattern {
 }
 
 /** Units and signs that are the same in both languages. */
-const SAME = /^(kW|kWh|MWh|kV|W|MW|mol|µmol|m²|m³|dS|s|C|NDVI|D|PDF|x|N|S|k)$/;
+const SAME = /^(kW|kWh|MWh|kV|V|A|W|MW|bar|mol|µmol|m²|m³|dS|s|C|NDVI|D|PDF|x|N|S|k)$/;
 const HAS_LETTERS = /[A-Za-zµ]/;
 
 export interface Language {
@@ -33,14 +33,14 @@ export function languageOf(list: string, words: Record<string, string>): Languag
       continue;
     }
     const parts = from.split('{}').map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-    patterns.push({ match: new RegExp(`^${parts.join('(.+?)')}$`, 's'), to, fixed: from.replaceAll('{}', '').replace(/\s/g, '').length });
+    patterns.push({ match: new RegExp(`^${parts.join('(.+?)')}$`, 'is'), to, fixed: from.replaceAll('{}', '').replace(/\s/g, '').length });
   }
   patterns.sort((a, b) => b.fixed - a.fixed);
 
   /** Dates, amounts and units, word by word; null if one of the words is not one of those. */
   const byWord = (text: string): string | null => {
     let known = true;
-    const said = text.replace(/km\/h|[A-Za-zµ][A-Za-zµ²³]*/g, (word) => {
+    const said = text.replace(/km\/h|L\/min|[A-Za-zµ][A-Za-zµ²³]*/g, (word) => {
       const there = words[word.toLowerCase()];
       if (there) return there;
       if (!SAME.test(word)) known = false;
@@ -53,6 +53,8 @@ export function languageOf(list: string, words: Record<string, string>): Languag
     if (!HAS_LETTERS.test(text)) return text;
     const whole = exact.get(text) ?? exact.get(text.toLowerCase());
     if (whole !== undefined) return whole;
+    const open = text.endsWith('.') && exact.get(text.slice(0, -1));
+    if (open) return `${open}।`;
     const said = byWord(text);
     if (said !== null) return said;
     if (deep > 4) return null;

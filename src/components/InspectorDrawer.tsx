@@ -16,9 +16,11 @@ import { groundToLngLat } from '../geo/projection';
 import { dailyLight } from '../geo/shadeModel';
 import { rectArea } from '../geo/shapes';
 import { siteClock } from '../geo/sunPosition';
+import { useControls } from '../store/useControlStore';
 import { usePlatformStore } from '../store/usePlatformStore';
 import type { CropZone, PanelRow, SensorNode, Status, TelemetryFrame } from '../types/platform';
 import { LaterCrops } from './LaterCrops';
+import { machinePart, SensorTrouble } from './MachineDetails';
 import { PlantingSelect } from './PlantingSelect';
 import { PanelDetails } from './PanelDetails';
 import { Choices, inputBox, mainButton, quietButton, Readings, StatusLine } from './Readings';
@@ -194,6 +196,7 @@ function SensorDetails({ sensor, frame }: { sensor: SensorNode; frame: Telemetry
   const layout = useLayout();
   const reading = frame.sensors[sensor.id];
   const off = usePlatformStore((s) => s.running.sensorsOff.includes(sensor.id));
+  const broken = useControls().troubles.some((t) => t.target === sensor.id);
   const openTool = usePlatformStore((s) => s.openTool);
   const at = groundToLngLat(sensor.position, layout.site.origin);
   const message: Record<Status, string> = {
@@ -210,7 +213,7 @@ function SensorDetails({ sensor, frame }: { sensor: SensorNode; frame: Telemetry
   rows.push(['Position', `${at.lat.toFixed(5)}, ${at.lng.toFixed(5)}`]);
   return (
     <>
-      <StatusLine status={reading.status}>{off ? 'Turned off on the Control page.' : message[reading.status]}</StatusLine>
+      {broken ? <SensorTrouble id={sensor.id} /> : <StatusLine status={reading.status}>{off ? 'Turned off on the Control page.' : message[reading.status]}</StatusLine>}
       <Readings rows={rows} />
       <button type="button" onClick={() => openTool('control')} className={`w-full ${quietButton}`}>Open the Control page</button>
     </>
@@ -240,6 +243,7 @@ export function InspectorDrawer() {
   const { layout, selectedEntity, telemetry, tool, walking, clearSelection, focusSelection } =
     usePlatformStore();
   const { type, id } = selectedEntity;
+  const c = useControls();
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -253,7 +257,7 @@ export function InspectorDrawer() {
   if (!type || !telemetry) {
     return (
       <p className="pointer-events-none absolute top-3 right-26 hidden max-w-64 rounded-md border border-edge bg-paper/95 px-3 py-2 text-sm shadow-panel md:block">
-        Click a crop or a sensor to see its readings. Click a solar panel to see how it works, or to change its row.
+        Click a crop, a sensor or a camera to see more about it. Click a solar panel to see how it works, or to change its row.
       </p>
     );
   }
@@ -261,7 +265,8 @@ export function InspectorDrawer() {
   const row = type === 'panel' && layout.rows.find((r) => r.id === id);
   const zone = type === 'crop_zone' && layout.zones.find((z) => z.id === id);
   const sensor = type === 'sensor' && layout.sensors.find((s) => s.id === id);
-  const item = row || zone || sensor;
+  const machine = machinePart(type, id, c, layout);
+  const item = row || zone || sensor || machine;
   if (!item) return null;
 
   return (
@@ -284,6 +289,7 @@ export function InspectorDrawer() {
         {row && <RowDetails row={row} panel={selectedEntity.panel} frame={telemetry} />}
         {zone && <ZoneDetails beds={zone} frame={telemetry} />}
         {sensor && <SensorDetails sensor={sensor} frame={telemetry} />}
+        {machine && <div key={`${type} ${id}`} className="space-y-3">{machine.body}</div>}
         <button
           type="button"
           onClick={focusSelection}

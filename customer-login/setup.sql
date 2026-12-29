@@ -57,7 +57,7 @@ create function private.worker_may(command jsonb) returns boolean
 language sql immutable set search_path = ''
 as $$
   select coalesce(
-    command ->> 'do' in ('stop', 'pump', 'valve', 'wash', 'pull', 'siren')
+    command ->> 'do' in ('stop', 'pump', 'valve', 'wash', 'pull', 'trouble', 'fixed', 'count', 'visit', 'seen', 'pretend', 'siren')
     or (
       command ->> 'do' = 'set'
       and jsonb_typeof(command -> 'change') = 'object'

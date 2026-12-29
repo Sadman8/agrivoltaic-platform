@@ -1,7 +1,10 @@
+import { rectArea } from '../geo/shapes';
 import { siteClock, sunAt } from '../geo/sunPosition';
 import type { CropKind, CropZone, PanelRow, Running, SiteLayout } from '../types/platform';
+import type { Cam } from './cameras';
 import { hasDirt } from './panelHealth';
 import { isSample } from './siteApi';
+import type { Trouble } from './trouble';
 import { allTurns } from './turns';
 
 /**
@@ -42,6 +45,8 @@ export interface Visit {
   id: string;
   at: string;
   kind: 'person' | 'animal';
+  /** Which animal; a cow when nothing is said. */
+  animal?: 'cow' | 'dog';
   seen: boolean;
 }
 
@@ -55,6 +60,9 @@ export interface Point {
   on: number;
   /** Soil moisture of each bed. */
   soil: Record<string, number>;
+  /** Water through the pump in litres a minute, and its pressure in bar. */
+  flow?: number;
+  pressure?: number;
   /** Sensors that were turned off from here on. */
   silent: string[];
 }
@@ -118,7 +126,8 @@ export interface Controls {
   dust: { at: string; percent: number };
   /** When each row was last washed. */
   washed: Record<string, string>;
-  wash: { from: string; until: string; rows: string[] } | null;
+  /** `held` while something is in the way of the machine: since when, and which trouble. */
+  wash: { from: string; until: string; rows: string[]; held?: { at: string; by: string } } | null;
   autoWash: 'off' | 'days' | 'dust';
   /** Days of the week, 1 for Monday. */
   washDays: number[];
@@ -151,6 +160,12 @@ export interface Controls {
   watch: boolean;
   fieldCam: boolean;
   pumpCam: boolean;
+  /** The nearest camera turns to the work by itself. */
+  follow: boolean;
+  /** Where a person put the cameras; null for the best places. */
+  cams: Cam[] | null;
+  /** What a person broke or blocked on purpose, to try it. */
+  troubles: Trouble[];
 
   rules: Rule[];
   /** Rules whose limit is passed right now. */
@@ -258,6 +273,9 @@ export function newControls(layout: SiteLayout, now: string): Controls {
     watch: false,
     fieldCam: true,
     pumpCam: true,
+    follow: true,
+    cams: null,
+    troubles: [],
     rules: [],
     ruleOn: [],
     mode: null,
@@ -273,15 +291,42 @@ const evenly = (zone: CropZone, zones: CropZone[], soil: number): number => zone
 
 /** Soil moisture of every bed right now, with the water pumped since the last reading. */
 export function soilsAt(c: Controls, { zones }: SiteLayout, now: string): Record<string, number> {
-  const { readings, uneven, pump } = c;
+  const { readings, uneven, pump, troubles } = c;
   const soil = readings.soil - hoursSince(readings.at, now) * DRIER;
   return Object.fromEntries(
     zones.map((z) => {
       const until = pump?.zones[z.id];
-      const wet = until ? hoursSince(readings.at, until < now ? until : now) * WETTER : 0;
+      const wet = until ? hoursSince(readings.at, until < now ? until : now) * WETTER * reaches(troubles, z.id) : 0;
       return [z.id, inRange(evenly(z, zones, soil) + (uneven[z.id] ?? 0) + wet, ...SOIL)];
     }),
   );
+}
+
+/** The kinds of trouble that keep water from a bed, and how much still arrives. */
+const LEFT: Partial<Record<Trouble['kind'], number>> = { clog: 0, stuck: 0, leak: 0.3 };
+function reaches(troubles: Trouble[], zone: string): number {
+  const t = troubles.find((x) => x.target === zone && LEFT[x.kind] !== undefined);
+  return t ? LEFT[t.kind]! : 1;
+}
+
+/** Litres on one square metre of bed in an hour, and the usual pressure in bar. Our own estimates. */
+const LITRES_AN_HOUR = 10;
+const PRESSURE = 1.5;
+
+/** What goes through the pump at one moment, and through the valve of each bed, in litres a minute. */
+export function waterNow(c: Controls, { zones }: SiteLayout, now: string): { flow: number; pressure: number; beds: Record<string, number> } {
+  const beds: Record<string, number> = {};
+  let pressure = 0;
+  for (const z of zones) {
+    if (!c.pump || !((c.pump.zones[z.id] ?? '') > now)) continue;
+    const usual = (z.strips.reduce((s, r) => s + rectArea(r), 0) * LITRES_AN_HOUR) / 60;
+    const t = c.troubles.find((x) => x.target === z.id && LEFT[x.kind] !== undefined);
+    beds[z.id] = !t ? usual : t.kind === 'leak' ? usual * 1.6 : 0;
+    pressure = Math.max(pressure, !t ? PRESSURE : t.kind === 'leak' ? 0.7 : 2.4);
+  }
+  // A leak anywhere lets the pressure of the whole net drop.
+  if (c.troubles.some((t) => t.kind === 'leak' && beds[t.target])) pressure = 0.7;
+  return { flow: Object.values(beds).reduce((s, v) => s + v, 0), pressure, beds };
 }
 
 /** The average of all beds. */
@@ -327,7 +372,10 @@ export const holdOf = (c: Pick<Controls, 'hold' | 'rowHold'>, rowId: string): nu
   rowId in c.rowHold ? c.rowHold[rowId] : c.hold;
 /** A row is off for its washing too: water and power do not go together. */
 export const washing = (c: Controls, rowId: string): boolean => !!c.wash?.rows.includes(rowId);
-export const rowOff = (c: Controls, rowId: string): boolean => c.solarOff || c.rowsOff.includes(rowId) || washing(c, rowId);
+/** No current comes from this row, because its cable or its fuse is broken. */
+export const dead = (c: Pick<Controls, 'troubles'>, rowId: string): boolean =>
+  c.troubles.some((t) => t.target === rowId && (t.kind === 'cut' || t.kind === 'fuse'));
+export const rowOff = (c: Controls, rowId: string): boolean => c.solarOff || c.rowsOff.includes(rowId) || washing(c, rowId) || dead(c, rowId);
 
 /** Share of the panels that is switched on, by their size. */
 export function shareOn(c: Controls, { rows }: SiteLayout): number {
@@ -349,7 +397,9 @@ export function runningOf(c: Controls, layout: SiteLayout, now: string): Running
     if (c.washed[row.id]) washed.push(row.id);
   }
   const wet = layout.rows.map((r) => r.id).filter((id) => washing(c, id));
-  const all = { held, off, wet, dust, washed, sensorsOff: c.sensorsOff };
+  const lost = layout.rows.map((r) => r.id).filter((id) => dead(c, id));
+  const mute = layout.sensors.map((s) => s.id).filter((id) => !c.sensorsOff.includes(id) && unheard(c, id));
+  const all = { held, off, wet, dust, washed, dead: lost, sensorsOff: c.sensorsOff, mute };
   return { ...all, key: JSON.stringify(all) };
 }
 
@@ -360,16 +410,30 @@ export const spotsLeft = (c: Controls, layout: SiteLayout): PanelRow[] =>
 /* What may not run */
 
 /** The sensors that belong to the machines, next to those in the beds. */
-export const OWN_SENSORS = { level: '#level', salt: '#salt', power: '#power', dust: '#dust' } as const;
+export const OWN_SENSORS = { level: '#level', salt: '#salt', flow: '#flow', pressure: '#pressure', power: '#power', dust: '#dust' } as const;
+
+/** Nobody hears this sensor: it is turned off or sends nothing, or everyone knows that it is wrong. */
+export const unheard = (c: Pick<Controls, 'sensorsOff' | 'troubles'>, id: string): boolean =>
+  c.sensorsOff.includes(id) ||
+  c.troubles.some((t) => t.target === id && (t.kind === 'battery' || t.kind === 'loose' || (t.kind === 'wrong' && t.found !== null)));
+
+/** What a dirty sensor makes of a value. */
+export const DIRTY = 0.7;
+const heard = (c: Pick<Controls, 'troubles'>, id: string, value: number): number =>
+  c.troubles.some((t) => t.target === id && t.kind === 'dirty') ? value * DIRTY : value;
+/** Water on the field and salt in the water, the way their sensors tell it. */
+export const levelSaid = (c: Controls): number => Math.round(heard(c, OWN_SENSORS.level, c.readings.level));
+export const saltSaid = (c: Controls): number => heard(c, OWN_SENSORS.salt, c.readings.salt);
+const quiet = (c: Controls, id: string, name: string) => `the ${name} ${c.sensorsOff.includes(id) ? 'is turned off' : 'does not work'}`;
 const STOPPED = 'the emergency stop is on';
 
 /** Why the pump may not run now, or null. */
 export function pumpBlock(c: Controls, layout: SiteLayout): string | null {
   if (c.stopped) return STOPPED;
-  const { level, salt } = c.readings;
-  if (!c.sensorsOff.includes(OWN_SENSORS.level) && level >= c.floodAt) return `${level} cm of water already stands on the field`;
+  const [level, salt] = [levelSaid(c), saltSaid(c)];
+  if (!unheard(c, OWN_SENSORS.level) && level >= c.floodAt) return `${level} cm of water already stands on the field`;
   const limit = saltLimit(layout.zones);
-  if (c.saltStop && !c.sensorsOff.includes(OWN_SENSORS.salt) && limit && salt >= limit.most) {
+  if (c.saltStop && !unheard(c, OWN_SENSORS.salt) && limit && salt >= limit.most) {
     return `the water has ${salt.toFixed(1)} dS/m of salt, too much for ${limit.crop.toLowerCase()}`;
   }
   return null;
@@ -379,8 +443,8 @@ export function pumpBlock(c: Controls, layout: SiteLayout): string | null {
 export function autoPumpBlock(c: Controls, layout: SiteLayout): string | null {
   const block = pumpBlock(c, layout);
   if (block) return block;
-  if (c.sensorsOff.includes(OWN_SENSORS.level)) return 'the water depth sensor is turned off';
-  if (c.saltStop && c.sensorsOff.includes(OWN_SENSORS.salt)) return 'the salt sensor is turned off';
+  if (unheard(c, OWN_SENSORS.level)) return quiet(c, OWN_SENSORS.level, 'water depth sensor');
+  if (c.saltStop && unheard(c, OWN_SENSORS.salt)) return quiet(c, OWN_SENSORS.salt, 'salt sensor');
   return null;
 }
 
@@ -389,8 +453,8 @@ const WASH_SALT = 1.5;
 
 export function washBlock(c: Controls): string | null {
   if (c.stopped) return STOPPED;
-  if (!c.sensorsOff.includes(OWN_SENSORS.salt) && c.readings.salt >= WASH_SALT) {
-    return `the water has ${c.readings.salt.toFixed(1)} dS/m of salt, which leaves marks on the glass`;
+  if (!unheard(c, OWN_SENSORS.salt) && saltSaid(c) >= WASH_SALT) {
+    return `the water has ${saltSaid(c).toFixed(1)} dS/m of salt, which leaves marks on the glass`;
   }
   return null;
 }

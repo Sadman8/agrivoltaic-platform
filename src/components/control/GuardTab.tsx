@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { lightsOn } from '../../data/control';
 import { isPin } from '../../data/pin';
-import { lock, send, setPin, useControlStore, useLocked } from '../../store/useControlStore';
+import { lock, openControl, send, setPin, useControlStore, useLocked } from '../../store/useControlStore';
 import { usePlatformStore } from '../../store/usePlatformStore';
 import type { TabProps } from '../Control';
 import { SureButton, Switch, whenIn } from '../ControlParts';
@@ -33,10 +33,13 @@ function Cameras({ c }: TabProps) {
   return (
     <Section title="Cameras">
       <Switch label="Entry camera" note="Warns when a person or an animal comes in." on={c.watch} onChange={(watch) => send({ do: 'set', change: { watch } })} />
-      <Switch label="Field camera" note="Looks over the rows and the beds." on={c.fieldCam} onChange={(fieldCam) => send({ do: 'set', change: { fieldCam } })} />
+      <Switch label="Field cameras" note="Look over the rows and the beds." on={c.fieldCam} onChange={(fieldCam) => send({ do: 'set', change: { fieldCam } })} />
       <Switch label="Pump camera" note="Looks at the pump and the water tank." on={c.pumpCam} onChange={(pumpCam) => send({ do: 'set', change: { pumpCam } })} />
-      <button type="button" onClick={() => openTool('pests')} className={quietButton}>See the alarms on the Pests page</button>
-      <p className="text-sm text-slate">No camera is connected, so there is no picture yet. Tell people who work there that cameras are watching.</p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={() => openControl('cameras')} className={mainButton}>See the pictures</button>
+        <button type="button" onClick={() => openTool('pests')} className={quietButton}>See the alarms on the Pests page</button>
+      </div>
+      <p className="text-sm text-slate">No real camera is connected, so the pictures are drawn from the 3D field. Tell people who work there that cameras are watching.</p>
     </Section>
   );
 }

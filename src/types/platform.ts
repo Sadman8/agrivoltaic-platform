@@ -1,6 +1,6 @@
 export type ViewMode = '2d' | '3d';
 
-export type EntityType = 'panel' | 'crop_zone' | 'sensor';
+export type EntityType = 'panel' | 'crop_zone' | 'sensor' | 'camera' | 'trouble' | 'machine';
 
 export interface SelectedEntity {
   type: EntityType | null;
@@ -14,6 +14,13 @@ export interface LayerVisibility {
   cropZones: boolean;
   sensors: boolean;
   shadeHeatmap: boolean;
+  /** Cables with the current in them, pipes with their water, and messages of the sensors. */
+  wires: boolean;
+  pipes: boolean;
+  messages: boolean;
+  cameras: boolean;
+  /** Colours the ground by what the cameras see. */
+  coverage: boolean;
   /** OpenStreetMap background, 2D view only. */
   streetMap: boolean;
 }
@@ -326,7 +333,11 @@ export interface Running {
   dust: Record<string, number>;
   /** Rows without dirty panels, because someone washed them. */
   washed: string[];
+  /** Rows whose cable or fuse is broken. */
+  dead: string[];
   sensorsOff: string[];
+  /** Sensors that are on, but broken. */
+  mute: string[];
 }
 
 /** How far a crop has come on one day. */

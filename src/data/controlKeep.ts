@@ -1,4 +1,6 @@
+import { CAM_HEIGHTS, MOST_CAMS, type Cam } from './cameras';
 import { ACTS, isEvent, MODES, SENSES, type Controls, type Limit, type LogEntry, type Point, type Rule, type Visit, type WaterTime } from './control';
+import { KINDS, MOST_TROUBLES, type Trouble } from './trouble';
 
 /** Keeps the control panel of every field, in this browser only. */
 
@@ -21,6 +23,13 @@ const isRule = (r: Loose) =>
   isText(r.id) && typeof r.on === 'boolean' && isText(r.what) && Object.hasOwn(SENSES, r.what) &&
   isText(r.then) && Object.hasOwn(ACTS, r.then) && (isEvent(r.what as Rule['what']) || (within(r.is, ['above', 'below']) && inside(r.value, 0, 1000)));
 
+const isTrouble = (t: Loose) =>
+  isText(t.id) && isText(t.kind) && Object.hasOwn(KINDS, t.kind) && isText(t.target) && inside(t.spot, 0, 1) && isTime(t.at) &&
+  (t.found === null || isTime(t.found)) && (t.rest === undefined || inside(t.rest, 1, 240));
+const isCam = (m: Loose) =>
+  isText(m.id) && isText(m.name) && within(m.role, ['entry', 'pump', 'field']) && inside(m.x, -5000, 5000) && inside(m.z, -5000, 5000) &&
+  inside(m.height, ...CAM_HEIGHTS) && inside(m.bearing, 0, 360);
+
 /** Saved data can be old or edited by hand. What does not fit is left out; null if it is no use. */
 function controlsFrom(v: unknown): Controls | null {
   if (!isObject(v) || !isObject(v.readings) || !isTime(v.readings.at)) return null;
@@ -29,6 +38,8 @@ function controlsFrom(v: unknown): Controls | null {
   if (!inside(r.soil, 0, 100) || !inside(r.level, 0, 500) || !inside(r.salt, 0, 100)) return null;
   const zones = isObject(pump) ? mapOf<string>(pump.zones, isTime) : {};
   const washRows = isObject(wash) ? texts(wash.rows) : [];
+  const troubles = listOf<Trouble>(v.troubles, isTrouble).slice(0, MOST_TROUBLES);
+  const held = isObject(wash) && isObject(wash.held) && isTime(wash.held.at) && troubles.some((t) => t.id === (wash.held as Loose).by) ? (wash.held as { at: string; by: string }) : undefined;
   const yes = (key: string, usual: boolean): boolean => (typeof v[key] === 'boolean' ? (v[key] as boolean) : usual);
   const number = (key: string, low: number, high: number, usual: number): number => (inside(v[key], low, high) ? (v[key] as number) : usual);
   return {
@@ -54,14 +65,14 @@ function controlsFrom(v: unknown): Controls | null {
     charge: isObject(charge) && isTime(charge.at) && inside(charge.kwh, 0, 1e6) ? { at: charge.at, kwh: charge.kwh } : null,
     dust: isObject(v.dust) && isTime(v.dust.at) && inside(v.dust.percent, 0, 100) ? { at: v.dust.at, percent: v.dust.percent } : { at, percent: 0 },
     washed: mapOf(v.washed, isTime),
-    wash: isObject(wash) && isTime(wash.from) && isTime(wash.until) && washRows.length ? { from: wash.from, until: wash.until, rows: washRows } : null,
+    wash: isObject(wash) && isTime(wash.from) && isTime(wash.until) && washRows.length ? { from: wash.from, until: wash.until, rows: washRows, ...(held && { held }) } : null,
     autoWash: within(v.autoWash, ['off', 'days', 'dust']) ? v.autoWash : 'off',
     washDays: Array.isArray(v.washDays) ? v.washDays.filter((d): d is number => inside(d, 1, 7)) : [1, 4],
     washFrom: number('washFrom', 1, 40, 5),
     washStart: number('washStart', 0, 1439, 360),
     readings: { at, soil: r.soil, level: r.level, salt: r.salt },
     uneven: mapOf(v.uneven, (x) => inside(x, -100, 100)),
-    past: listOf<Point>(v.past, (p) => isTime(p.at) && inside(p.level, 0, 500) && inside(p.salt, 0, 100) && inside(p.dust, 0, 100) && inside(p.on, 0, 1) && isObject(p.soil)).map((p) => ({ ...p, silent: texts(p.silent) })),
+    past: listOf<Point>(v.past, (p) => isTime(p.at) && inside(p.level, 0, 500) && inside(p.salt, 0, 100) && inside(p.dust, 0, 100) && inside(p.on, 0, 1) && isObject(p.soil) && [p.flow, p.pressure].every((x) => x === undefined || inside(x, 0, 1e6))).map((p) => ({ ...p, silent: texts(p.silent) })),
     sensorsOff: texts(v.sensorsOff),
     every: number('every', 1, 1440, 15),
     got: mapOf(v.got, isTime),
@@ -74,6 +85,9 @@ function controlsFrom(v: unknown): Controls | null {
     watch: yes('watch', false),
     fieldCam: yes('fieldCam', true),
     pumpCam: yes('pumpCam', true),
+    follow: yes('follow', true),
+    cams: Array.isArray(v.cams) ? listOf<Cam>(v.cams, isCam).slice(0, MOST_CAMS) : null,
+    troubles,
     rules: listOf<Rule>(v.rules, isRule),
     ruleOn: texts(v.ruleOn),
     mode: isText(v.mode) && Object.hasOwn(MODES, v.mode) ? (v.mode as Controls['mode']) : null,
@@ -81,7 +95,7 @@ function controlsFrom(v: unknown): Controls | null {
       ? Object.fromEntries(Object.entries(v.counts).filter((e): e is [string, number] => /^\d{4}-\d\d-\d\d$/.test(e[0]) && inside(e[1], 0, 1e5)))
       : {},
     trapLimit: number('trapLimit', 1, 1e5, 25),
-    visits: listOf<Visit>(v.visits, (x) => isText(x.id) && isTime(x.at) && within(x.kind, ['person', 'animal'])),
+    visits: listOf<Visit>(v.visits, (x) => isText(x.id) && isTime(x.at) && within(x.kind, ['person', 'animal']) && (x.animal === undefined || within(x.animal, ['cow', 'dog']))),
     log: listOf<LogEntry>(v.log, (e) => isText(e.id) && isTime(e.at) && isText(e.who) && isText(e.text)),
   };
 }

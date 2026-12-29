@@ -1,6 +1,6 @@
 import { Droplets, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import { autoPumpBlock, minutesText, OWN_SENSORS, pumpBlock, SALT_SOURCE, saltLimit, soilMean, soilsAt } from '../../data/control';
+import { autoPumpBlock, levelSaid, minutesText, OWN_SENSORS, pumpBlock, SALT_SOURCE, saltLimit, saltSaid, soilMean, soilsAt, unheard } from '../../data/control';
 import { isBlind, MOST_TIMES } from '../../data/controlDo';
 import { dayNumber, zoneOn } from '../../data/growthModel';
 import { formatClock, siteClock } from '../../geo/sunPosition';
@@ -9,6 +9,7 @@ import type { TabProps } from '../Control';
 import { NumberBox, Switch } from '../ControlParts';
 import { Section } from '../PageFrame';
 import { inputBox, mainButton, quietButton } from '../Readings';
+import { TroublesOf, TryTrouble } from './Troubles';
 
 const LENGTHS = [5, 10, 15, 20, 30, 45, 60, 90, 120];
 const left = (until: string, now: string) => Math.max(1, Math.ceil((Date.parse(until) - Date.parse(now)) / 60_000));
@@ -227,9 +228,9 @@ function Reading(props: { label: string; value: string; unit: string; note: Reac
 
 function Levels({ c, layout, now }: TabProps) {
   const today = dayNumber(siteClock(now, layout.site.timeZone).date);
-  const { level, salt } = c.readings;
+  const [level, salt] = [levelSaid(c), saltSaid(c)];
   const limit = saltLimit(layout.zones.map((z) => zoneOn(z, today)));
-  const off = (id: string) => c.sensorsOff.includes(id);
+  const off = (id: string) => unheard(c, id);
   const [noLevel, noSalt] = [off(OWN_SENSORS.level), off(OWN_SENSORS.salt)];
   return (
     <Section title="Water and salt">
@@ -240,14 +241,14 @@ function Levels({ c, layout, now }: TabProps) {
           value={noLevel ? '–' : level.toFixed(0)}
           unit={noLevel ? '' : 'cm'}
           warn={noLevel || level >= c.floodAt}
-          note={noLevel ? 'Sensor is off' : level >= c.floodAt ? 'Flood' : `Warns at ${c.floodAt} cm`}
+          note={noLevel ? 'Sensor sends nothing' : level >= c.floodAt ? 'Flood' : `Warns at ${c.floodAt} cm`}
         />
         <Reading
           label="Salt in the water"
           value={noSalt ? '–' : salt.toFixed(1)}
           unit={noSalt ? '' : 'dS/m'}
           warn={noSalt || (!!limit && salt > limit.whole)}
-          note={noSalt ? 'Sensor is off' : limit ? (salt > limit.whole ? `Too much for ${limit.crop.toLowerCase()}` : `Fine up to ${limit.whole.toFixed(1)}`) : 'No known limit for these crops'}
+          note={noSalt ? 'Sensor sends nothing' : limit ? (salt > limit.whole ? `Too much for ${limit.crop.toLowerCase()}` : `Fine up to ${limit.whole.toFixed(1)}`) : 'No known limit for these crops'}
         />
       </dl>
       <NumberBox label="Flood warning from" unit="cm" value={c.floodAt} min={1} max={200} onChange={(floodAt) => send({ do: 'set', change: { floodAt } })} />
@@ -262,12 +263,14 @@ export function WaterTab(props: TabProps) {
   return (
     <div className="grid items-start gap-4 lg:grid-cols-2">
       <div className="grid min-w-0 gap-4">
+        <TroublesOf sort="water" {...props} />
         <Pump {...props} />
         <Valves {...props} />
       </div>
       <div className="grid min-w-0 gap-4">
         <Levels {...props} />
         <Times {...props} />
+        <TryTrouble only="water" {...props} />
       </div>
     </div>
   );

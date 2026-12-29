@@ -32,8 +32,10 @@ function readSensor(
   parOpen: number,
   airTemp: number,
   off: boolean,
+  mute: boolean,
 ): SensorReading {
   if (off) return { status: 'offline', display: 'Off' };
+  if (mute) return { status: 'offline', display: 'Broken' };
   if (!sensor.online) return { status: 'offline', display: 'Offline' };
   if (sensor.kind === 'weather') {
     return { status: 'nominal', display: `${airTemp.toFixed(1)} °C` };
@@ -107,7 +109,7 @@ export function frameAt(
 
   const sensors: Record<string, SensorReading> = {};
   for (const s of layout.sensors) {
-    sensors[s.id] = readSensor(s, zones, parOpen, airTempC, !!running?.sensorsOff.includes(s.id));
+    sensors[s.id] = readSensor(s, zones, parOpen, airTempC, !!running?.sensorsOff.includes(s.id), !!running?.mute.includes(s.id));
   }
 
   return {

@@ -20,7 +20,7 @@ export interface Part {
 }
 
 /** Panels that hang on one cable. Common for 1,000 volt systems. */
-const IN_A_STRING = 16;
+export const IN_A_STRING = 16;
 /** Sizes of inverters in the shops, in kW. */
 const INVERTERS = [5, 10, 25, 50, 110];
 /** Panels hardly ever reach their full power together, so inverters may be a little smaller. */
@@ -28,7 +28,7 @@ const PANELS_FOR_INVERTER = 1.2;
 /** Cable gets longer than the straight way. */
 const SPARE = 1.1;
 
-function invertersFor(kw: number): { size: number; count: number } {
+export function invertersFor(kw: number): { size: number; count: number } {
   const need = kw / PANELS_FOR_INVERTER;
   const size = INVERTERS.find((s) => need <= s * 4) ?? INVERTERS[INVERTERS.length - 1];
   return { size, count: Math.ceil(need / size - 0.001) };

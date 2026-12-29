@@ -8,6 +8,7 @@ import {
   OWN_SENSORS,
   rowsText,
   spotsLeft,
+  unheard,
   WASH_LITRES,
   WASH_MINUTES,
   washBlock,
@@ -19,6 +20,7 @@ import { NumberBox } from '../ControlParts';
 import { Section } from '../PageFrame';
 import { Choices, inputBox, mainButton, Readings } from '../Readings';
 import { RowBoard } from './RowBoard';
+import { TroublesOf, TryTrouble } from './Troubles';
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
@@ -29,15 +31,17 @@ function Washing({ c, layout, now }: TabProps) {
   const panels = layout.rows.filter((r) => rows.includes(r.id)).reduce((s, r) => s + r.moduleCount, 0);
   const block = washBlock(c);
   const spots = spotsLeft(c, layout);
-  const dustOff = c.sensorsOff.includes(OWN_SENSORS.dust);
-  const done = c.wash ? Math.min(c.wash.rows.length, Math.floor((Date.parse(now) - Date.parse(c.wash.from)) / 60_000 / WASH_MINUTES)) : 0;
+  const dustOff = unheard(c, OWN_SENSORS.dust);
+  const done = c.wash ? Math.min(c.wash.rows.length, Math.floor((Date.parse(c.wash.held?.at ?? now) - Date.parse(c.wash.from)) / 60_000 / WASH_MINUTES)) : 0;
   return (
     <Section title="Cleaning pump" note="Washes the glass of the panels, one row after the other.">
       <div className="flex flex-wrap items-center gap-4">
         <div className="min-w-0 flex-1 basis-40" aria-live="polite">
-          <p className="text-xl font-medium">{c.wash ? 'Washing' : 'Off'}</p>
+          <p className="text-xl font-medium">{c.wash?.held ? <span className="text-alert">It waits</span> : c.wash ? 'Washing' : 'Off'}</p>
           <p className="text-sm text-slate">
-            {c.wash
+            {c.wash?.held
+              ? `Something is in its way after ${done} of ${c.wash.rows.length} rows. It goes on when you press “It is fixed”.`
+              : c.wash
               ? `${done} of ${c.wash.rows.length} rows done. These rows are off until it is finished.`
               : block
                 ? `It may not run now: ${block}.`
@@ -80,7 +84,7 @@ function Washing({ c, layout, now }: TabProps) {
 function ByItself({ c, layout, now }: TabProps) {
   const forecast = useForecast();
   const dust = dustMean(c, layout, now);
-  const off = c.sensorsOff.includes(OWN_SENSORS.dust);
+  const off = unheard(c, OWN_SENSORS.dust);
   const last = Object.values(c.washed).sort().at(-1);
   const flip = (day: number) => send({ do: 'set', change: { washDays: c.washDays.includes(day) ? c.washDays.filter((d) => d !== day) : [...c.washDays, day].sort() } });
   return (
@@ -88,7 +92,7 @@ function ByItself({ c, layout, now }: TabProps) {
       <Section title="Dust">
         <p>
           <span className="mr-1 font-mono text-2xl">{off ? '–' : `${dust.toFixed(1)}%`}</span>{' '}
-          <span className="text-slate">{off ? 'The dust sensor is off' : 'less power because of dust'}</span>
+          <span className="text-slate">{off ? 'The dust sensor sends nothing' : 'less power because of dust'}</span>
         </p>
         <Readings rows={[['Last washed', last ? minutesOrDays(last, now) : 'Never in this app']]} />
         <p className="text-sm text-slate">
@@ -168,8 +172,12 @@ export function CleaningTab(props: TabProps) {
   if (!props.layout.rows.length) return <Section title="Cleaning pump"><p>This field has no panels, so there is nothing to wash.</p></Section>;
   return (
     <div className="grid items-start gap-4 lg:grid-cols-2">
-      <Washing {...props} />
       <div className="grid min-w-0 gap-4">
+        <TroublesOf sort="wash" {...props} />
+        <Washing {...props} />
+      </div>
+      <div className="grid min-w-0 gap-4">
+        <TryTrouble only="wash" {...props} />
         <ByItself {...props} />
       </div>
     </div>

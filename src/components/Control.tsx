@@ -1,5 +1,5 @@
 import { Droplets, Lightbulb, Lock, LockOpen, OctagonX, Radio, SprayCan, Sun } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { dayName } from '../data/alerts';
 import {
   dustMean,
@@ -17,17 +17,20 @@ import { madeAt } from '../data/powerFlow';
 import { WEATHER_SOURCE } from '../data/realWeather';
 import { sensorsOf } from '../data/sensors';
 import { formatClock, siteClock } from '../geo/sunPosition';
-import { send, useAlerts, useControls, useControlStore, useForecast } from '../store/useControlStore';
+import { openControl, send, useAlerts, useControls, useControlStore, useForecast, type ControlTab } from '../store/useControlStore';
 import { usePlatformStore } from '../store/usePlatformStore';
 import type { SiteLayout } from '../types/platform';
 import { AlertList } from './AlertList';
+import { CamerasTab } from './control/CamerasTab';
 import { CleaningTab } from './control/CleaningTab';
 import { GuardTab } from './control/GuardTab';
 import { PinDialog } from './control/PinDialog';
 import { RulesTab } from './control/RulesTab';
 import { SensorsTab } from './control/SensorsTab';
 import { SolarTab } from './control/SolarTab';
+import { TroublesTab } from './control/Troubles';
 import { WaterTab } from './control/WaterTab';
+import { WiringTab } from './control/WiringTab';
 import { ForecastButton, SwitchLine, whenAt, whenIn } from './ControlParts';
 import { PageFrame, Section, TestMode } from './PageFrame';
 import { Choices, inputBox, quietButton } from './Readings';
@@ -38,11 +41,13 @@ const TABS = [
   { value: 'solar', label: 'Solar' },
   { value: 'water', label: 'Watering' },
   { value: 'cleaning', label: 'Cleaning' },
+  { value: 'cameras', label: 'Cameras' },
+  { value: 'wiring', label: 'Wiring' },
+  { value: 'troubles', label: 'Problems' },
   { value: 'guard', label: 'Lights and gate' },
   { value: 'rules', label: 'Own rules' },
   { value: 'history', label: 'History' },
-] as const;
-export type ControlTab = (typeof TABS)[number]['value'];
+] as const satisfies readonly { value: ControlTab; label: string }[];
 
 export interface TabProps {
   c: Controls;
@@ -119,7 +124,8 @@ function Switches({ c, layout, now, open }: TabProps & { open: (tab: ControlTab)
           <SwitchLine
             icon={<SprayCan className="size-5" />}
             name="Cleaning pump"
-            state={c.wash ? `On, ready in ${minutesLeft(c.wash.until, now)}` : `Off, dust costs ${dust.toFixed(1)}% power`}
+            warn={!!c.wash?.held}
+            state={c.wash?.held ? 'It waits, something is in the way' : c.wash ? `On, ready in ${minutesLeft(c.wash.until, now)}` : `Off, dust costs ${dust.toFixed(1)}% power`}
           >
             {flip('Cleaning pump', !!c.wash, !c.wash && !!washBlock(c), (on) => send({ do: 'wash', on }))}
             {more('cleaning')}
@@ -268,8 +274,14 @@ export function Control({ onClose }: { onClose: () => void }) {
   const now = useControlStore((s) => s.now);
   const notSaved = useControlStore((s) => s.notSaved);
   const alerts = useAlerts();
-  const [tab, setTab] = useState<ControlTab>('overview');
+  const tab = useControlStore((s) => s.tab);
   const { site } = layout;
+  // On a phone the open part may lie outside the screen.
+  const tabs = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const [bar, open] = [tabs.current, tabs.current?.querySelector<HTMLElement>('[aria-pressed="true"]')];
+    if (bar && open) bar.scrollLeft = open.offsetLeft - (bar.clientWidth - open.offsetWidth) / 2;
+  }, [tab]);
   const props: TabProps = { c, layout, now };
   return (
     <PageFrame page="control" title={`${site.name} control panel`} onClose={onClose}>
@@ -282,13 +294,13 @@ export function Control({ onClose }: { onClose: () => void }) {
           <TestMode>No machine or sensor is connected, so nothing on real land moves. The safety stops work the way the real ones should.</TestMode>
           {notSaved && <p className="text-alert">This browser did not save your last change.</p>}
         </header>
-        <div className="-mx-3 overflow-x-auto px-3 sm:mx-0 sm:px-0">
-          <Choices label="Part of the control panel" value={tab} options={TABS} onChange={setTab} className="w-max" />
+        <div ref={tabs} className="-mx-3 overflow-x-auto px-3 sm:mx-0 sm:px-0">
+          <Choices label="Part of the control panel" value={tab} options={TABS} onChange={openControl} className="w-max" />
         </div>
         {tab === 'overview' && (
           <div className="grid items-start gap-4 lg:grid-cols-2">
             <div className="grid min-w-0 gap-4">
-              <Switches {...props} open={setTab} />
+              <Switches {...props} open={openControl} />
               <Weather {...props} />
             </div>
             <div className="grid min-w-0 gap-4">
@@ -303,6 +315,9 @@ export function Control({ onClose }: { onClose: () => void }) {
         {tab === 'solar' && <SolarTab {...props} />}
         {tab === 'water' && <WaterTab {...props} />}
         {tab === 'cleaning' && <CleaningTab {...props} />}
+        {tab === 'cameras' && <CamerasTab key={site.id} {...props} />}
+        {tab === 'wiring' && <WiringTab key={site.id} {...props} />}
+        {tab === 'troubles' && <TroublesTab {...props} />}
         {tab === 'guard' && <GuardTab {...props} />}
         {tab === 'rules' && <RulesTab {...props} />}
         {tab === 'history' && <History {...props} />}

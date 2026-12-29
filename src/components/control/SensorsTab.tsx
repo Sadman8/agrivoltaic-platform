@@ -1,8 +1,9 @@
 import { ChevronDown, RefreshCw, SignalHigh, SignalLow, SignalMedium } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { dustMean, soilMean, type Controls } from '../../data/control';
+import { dustMean, soilMean, unheard, type Controls } from '../../data/control';
 import { historyOf, lastSent, sensorsOf, sensorTable, valueAt, type FieldSensor, type Reading, type Span } from '../../data/sensors';
 import { formatClock, siteClock } from '../../geo/sunPosition';
+import { KINDS } from '../../data/trouble';
 import { say } from '../../i18n/language';
 import { send } from '../../store/useControlStore';
 import { usePlatformStore } from '../../store/usePlatformStore';
@@ -10,6 +11,7 @@ import type { TabProps } from '../Control';
 import { SureButton, whenIn } from '../ControlParts';
 import { Section } from '../PageFrame';
 import { Choices, inputBox, mainButton, quietButton, Slider } from '../Readings';
+import { TroublesOf, TryTrouble } from './Troubles';
 
 const SPANS = [
   { value: 'day', label: 'Day' },
@@ -167,7 +169,7 @@ function Details({ sensor, c, layout, now }: TabProps & { sensor: FieldSensor })
       <div className="flex flex-wrap items-end gap-3">
         <LimitBox label="Warn me below" unit={sensor.unit} value={low} onChange={(v) => change({ low: v })} />
         <LimitBox label="Warn me above" unit={sensor.unit} value={high} onChange={(v) => change({ high: v })} />
-        {sensor.inField && (
+        {(sensor.inField || sensor.id.startsWith('#')) && (
           <button
             type="button"
             onClick={() => {
@@ -187,17 +189,22 @@ function Details({ sensor, c, layout, now }: TabProps & { sensor: FieldSensor })
 function SensorRow(props: TabProps & { sensor: FieldSensor; open: boolean; asking: boolean; silent: boolean; onOpen: () => void; onPull: () => void }) {
   const { sensor, c, layout, now, open, asking, silent } = props;
   const off = c.sensorsOff.includes(sensor.id);
+  const trouble = c.troubles.find((t) => t.target === sensor.id && t.found);
+  // A broken sensor stays in the list, without a value.
+  const works = sensor.works && !(!off && unheard(c, sensor.id));
   const sent = lastSent(c, sensor.id, now);
   const value = valueAt(sensor, sent, c, layout);
   const limit = c.limits[sensor.id];
-  const bad = !off && sensor.works && !!limit && ((limit.low !== null && value < limit.low) || (limit.high !== null && value > limit.high));
+  const bad = !off && works && !!limit && ((limit.low !== null && value < limit.low) || (limit.high !== null && value > limit.high));
   const { date, minutes } = siteClock(sent, layout.site.timeZone);
   const state = off
     ? 'Turned off'
     : asking
       ? 'Asking…'
-      : !sensor.works
-        ? (silent ? 'It did not answer. Replace its battery.' : 'Not sending')
+      : trouble
+        ? KINDS[trouble.kind].label
+        : !works
+        ? (silent && !sensor.works ? 'It did not answer. Replace its battery.' : 'Not sending')
         : `Sent at ${date === siteClock(now, layout.site.timeZone).date ? '' : `${shortDay(date)} `}${formatClock(minutes)}`;
   return (
     <li className="space-y-3 py-2.5 first:pt-0 last:pb-0">
@@ -206,12 +213,12 @@ function SensorRow(props: TabProps & { sensor: FieldSensor; open: boolean; askin
           <ChevronDown className={`mt-0.5 size-4.5 shrink-0 text-slate transition-transform ${open ? '' : '-rotate-90'}`} aria-hidden="true" />
           <span className="min-w-0">
             <span className="block font-medium">{sensor.name}</span>
-            <span className={`block text-sm ${off || (!sensor.works && !asking) ? 'text-alert' : 'text-slate'}`}>{state}</span>
+            <span className={`block text-sm ${off || ((!works || trouble) && !asking) ? 'text-alert' : 'text-slate'}`}>{state}</span>
           </span>
         </button>
         <span className={`w-28 text-right ${bad ? 'text-alert' : ''}`}>
-          <span className="font-mono text-lg">{off || !sensor.works ? '–' : value.toFixed(sensor.digits)}</span>{' '}
-          {!off && sensor.works && <span className="text-sm text-slate">{sensor.unit}</span>}
+          <span className="font-mono text-lg">{off || !works ? '–' : value.toFixed(sensor.digits)}</span>{' '}
+          {!off && works && <span className="text-sm text-slate">{sensor.unit}</span>}
           {bad && <span className="block text-sm">Past your limit</span>}
         </span>
         <span className="flex w-20 items-center justify-end gap-1.5 text-sm text-slate">
@@ -276,6 +283,8 @@ export function SensorsTab({ c, layout, now }: TabProps) {
   const [soil, dust] = [soilMean(c, layout, now), dustMean(c, layout, now)];
   return (
     <div className="grid items-start gap-4 lg:grid-cols-[1.7fr_1fr]">
+      <div className="grid min-w-0 gap-4">
+      <TroublesOf sort="sensor" {...props} />
       <Section title={`Sensors: ${working.length} of ${sensors.length} on`} note="Press a name to see its history and to set your own limits.">
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" disabled={!working.length || asking.length > 0} onClick={() => pull(working)} className={mainButton}>
@@ -308,7 +317,9 @@ export function SensorsTab({ c, layout, now }: TabProps) {
           ))}
         </ul>
       </Section>
+      </div>
       <div className="grid min-w-0 gap-4">
+        <TryTrouble only="sensor" {...props} />
         <Section title="How often they send">
           <Choices
             label="How often they send"

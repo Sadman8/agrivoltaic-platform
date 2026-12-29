@@ -47,6 +47,8 @@ export function isInside(outline: GroundPoint[], x: number, z: number): boolean 
   return inside;
 }
 
+export const holdsPoint = (outline: GroundPoint[], p: GroundPoint): boolean => isInside(outline, p.x, p.z);
+
 /** True when the whole rectangle lies inside the outline. */
 export function holdsRect(outline: GroundPoint[], r: GroundRect): boolean {
   if (!rectCorners(r).every((c) => isInside(outline, c.x, c.z))) return false;

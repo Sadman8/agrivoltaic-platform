@@ -2,10 +2,11 @@ import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { dateOf, dayNumber, formatDay } from '../data/growthModel';
 import { calendarFile, inOrder, ownTasks, TASK_NAMES, tasksOf, workList, type Task, type TaskKind } from '../data/work';
+import { findingOf } from '../data/trouble';
 import { pumpSetup } from '../data/water';
 import { siteClock } from '../geo/sunPosition';
 import { say } from '../i18n/language';
-import { useControlStore } from '../store/useControlStore';
+import { openControl, send, useControls, useControlStore } from '../store/useControlStore';
 import { useKept } from '../store/useKept';
 import { usePlatformStore } from '../store/usePlatformStore';
 import { PageFrame, Section } from './PageFrame';
@@ -110,6 +111,34 @@ function Job({ task, done, late, onTick, onRemove }: { task: Task; done: boolean
   );
 }
 
+/** Problems that the sensors and cameras found, as jobs for today. */
+function Repairs() {
+  const c = useControls();
+  const layout = usePlatformStore((s) => s.layout);
+  const now = useControlStore((s) => s.now);
+  const list = c.troubles.filter((t) => t.found);
+  if (!list.length) return null;
+  return (
+    <Section title={`Repairs: ${list.length}`} note="Problems that you tried on the Control page. They are not real.">
+      <ul className="divide-y divide-line">
+        {list.map((t) => {
+          const { title, did } = findingOf(t, c, layout, now);
+          return (
+            <li key={t.id} className="flex flex-wrap items-start gap-x-3 gap-y-2 py-2.5 first:pt-0 last:pb-0">
+              <div className="min-w-0 flex-1 basis-56">
+                <p className="font-medium">{title}</p>
+                <p className="text-sm text-slate">{did}</p>
+              </div>
+              <button type="button" onClick={() => openControl('troubles')} className={quietButton}>How to repair it</button>
+              <button type="button" onClick={() => send({ do: 'fixed', id: t.id })} className={quietButton}>It is fixed</button>
+            </li>
+          );
+        })}
+      </ul>
+    </Section>
+  );
+}
+
 /** What has to be done on the field and when, to tick off. */
 export function Work({ onClose }: { onClose: () => void }) {
   const layout = usePlatformStore((s) => s.layout);
@@ -174,6 +203,7 @@ export function Work({ onClose }: { onClose: () => void }) {
         </header>
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
           <div className="grid min-w-0 gap-4">
+            <Repairs />
             {late.length > 0 && chosen === null && (
               <Section title={`Late: ${late.length}`}>
                 <ul className="divide-y divide-line">{late.map(job)}</ul>

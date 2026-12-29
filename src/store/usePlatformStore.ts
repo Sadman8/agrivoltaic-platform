@@ -290,6 +290,11 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
       cropZones: true,
       sensors: true,
       shadeHeatmap: false,
+      wires: true,
+      pipes: true,
+      messages: true,
+      cameras: true,
+      coverage: false,
       streetMap: false,
     },
     cropTint: 'natural',
@@ -418,7 +423,12 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
     toggleLayer: (layer) => set((s) => ({ layers: { ...s.layers, [layer]: !s.layers[layer] } })),
     setCropTint: (cropTint) => set({ cropTint }),
     setTelemetry: (telemetry) => set({ telemetry }),
-    focusSelection: () => set((s) => ({ focusRequest: s.focusRequest + 1 })),
+    focusSelection: () => set((s) => {
+      const { type, id } = s.selectedEntity;
+      // The 2D map does not draw machines and cameras.
+      const only3d = type === 'camera' || type === 'trouble' || type === 'machine' || !!id?.startsWith('#');
+      return { focusRequest: s.focusRequest + 1, viewMode: only3d ? '3d' : s.viewMode };
+    }),
     openField: (id) => set((s) => entering(s, id, s.fields)),
     saveField: (spec) =>
       set((s) => {

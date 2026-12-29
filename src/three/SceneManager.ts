@@ -1,10 +1,16 @@
 import * as THREE from 'three';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
+import { bearingTo, CAM_VIEW, camsOf, sees, type Cam } from '../data/cameras';
+import type { Controls } from '../data/control';
+import type { Spot } from '../data/equipment';
 import { conditionsOf } from '../data/panelHealth';
+import { chargeAt, flowAt, roomOf, type PowerSetup } from '../data/powerFlow';
+import { sensorsOf } from '../data/sensors';
 import { turnedTo } from '../data/solarYield';
+import { KINDS, troubleSpot } from '../data/trouble';
 import { clearness } from '../data/weather';
 import { dailyLight, rowAngles } from '../geo/shadeModel';
-import { siteClock, sunAt } from '../geo/sunPosition';
+import { siteClock, siteTimeToIso, sunAt } from '../geo/sunPosition';
 import { locateEntity, viewLink, zoneColor } from '../maps/layerSync';
 import type {
   CropTint,
@@ -21,6 +27,9 @@ import { SensorNodeBuilder } from './builders/SensorNodeBuilder';
 import { SolarArrayBuilder } from './builders/SolarArrayBuilder';
 import { SurroundingsBuilder } from './builders/SurroundingsBuilder';
 import { heightAt, TerrainBuilder } from './builders/TerrainBuilder';
+import { InsideBuilder } from './builders/InsideBuilder';
+import { MachineBuilder } from './builders/MachineBuilder';
+import { WatchBuilder } from './builders/WatchBuilder';
 import { YardBuilder } from './builders/YardBuilder';
 import { CameraRig } from './CameraRig';
 import { LightingRig } from './LightingRig';
@@ -29,11 +38,17 @@ import { MaterialSet } from './materials';
 import { Walker } from './Walker';
 import { OnLand } from './OnLand';
 import { PerformanceMonitor } from './PerformanceMonitor';
+import { discard } from './kit';
 import { RaycastController, type Hit } from './RaycastController';
+import type { Seen } from './sceneLink';
 
 const OPENING_BEARING = 332;
 const OPENING_ELEVATION = 17;
 const FAIR_WEATHER = 0.12;
+/** The current keeps moving for this long after someone last did something, in ms. */
+const LIVELY = 90_000;
+/** The night view of the cameras makes its own light. */
+const INFRARED = 0.9;
 
 /**
  * Owns the renderer, the scene and the frame loop. React only creates it, forwards state to it
@@ -52,6 +67,21 @@ export class SceneManager {
   private readonly solar: SolarArrayBuilder;
   private readonly crops: CropZoneBuilder;
   private readonly sensors: SensorNodeBuilder;
+  private machines: MachineBuilder;
+  private watch: WatchBuilder;
+  private inside: InsideBuilder;
+  private controls: Controls | null = null;
+  private setup: PowerSetup | null = null;
+  /** Power in the battery, worked out once a minute. */
+  private kept = { at: 0, kwh: 0 };
+  private readonly eye = new THREE.PerspectiveCamera(50, 16 / 9, 0.3, 600);
+  private lastInput = performance.now();
+  private lastBeat = 0;
+  private beat = 33;
+  private drewAt = 0;
+  private covered = false;
+  private readonly still = window.matchMedia('(prefers-reduced-motion: reduce)');
+  private readonly awake = new AbortController();
   private readonly picker: RaycastController;
   private readonly walker: Walker;
   private readonly land: OnLand;
@@ -109,7 +139,13 @@ export class SceneManager {
     this.solar = new SolarArrayBuilder(layout, assets, this.materials);
     this.crops = new CropZoneBuilder(layout, assets, this.materials);
     this.sensors = new SensorNodeBuilder(layout, assets, this.materials);
+    this.machines = new MachineBuilder(layout);
+    this.watch = new WatchBuilder(layout);
+    this.inside = new InsideBuilder(layout);
     this.scene.add(
+      this.machines.group,
+      this.watch.group,
+      this.inside.group,
       this.lighting.group,
       this.terrain.group,
       this.yard.group,
@@ -155,6 +191,9 @@ export class SceneManager {
 
     this.land = new OnLand(this.renderer.domElement, this.camera.camera, () => 0, () => this.invalidate());
 
+    for (const name of ['pointerdown', 'pointermove', 'wheel', 'keydown'] as const) {
+      window.addEventListener(name, () => (this.lastInput = performance.now()), { signal: this.awake.signal, passive: true });
+    }
     this.resizer = new ResizeObserver(() => this.resize());
     this.resizer.observe(container);
     this.resize();
@@ -193,8 +232,51 @@ export class SceneManager {
       this.solar.setRows(layout.rows);
       this.crops.setRows(layout);
     }
+    if (layout.rows !== before.rows || layout.zones !== before.zones) this.rebuildMachines();
+    else this.watch.setLayout(layout);
     this.lightDate = '';
     this.setTime(this.iso);
+  }
+
+  /** Cables and pipes run along the rows and beds, so they follow when those move. */
+  private rebuildMachines(): void {
+    for (const { group } of [this.machines, this.watch, this.inside]) discard(group);
+    this.machines = new MachineBuilder(this.layout);
+    this.watch = new WatchBuilder(this.layout);
+    this.inside = new InsideBuilder(this.layout);
+    this.scene.add(this.machines.group, this.watch.group, this.inside.group);
+    if (this.controls) this.watch.update(this.controls);
+    if (this.layers) this.setLayers(this.layers);
+    this.setSelection(this.selected);
+    this.showMachines();
+  }
+
+  /** What the control panel does: which machines run, what is broken, and who came in. */
+  setControls(controls: Controls, setup: PowerSetup): void {
+    if (controls !== this.controls) this.lastInput = performance.now();
+    this.controls = controls;
+    this.setup = setup;
+    this.kept.at = 0;
+    this.watch.update(controls);
+    this.showMachines();
+    this.invalidate();
+  }
+
+  /** Nothing moves while a page covers the field. */
+  setCovered(covered: boolean): void {
+    this.covered = covered;
+    this.invalidate();
+  }
+
+  private showMachines(): void {
+    const { controls: c, setup, frame, layout } = this;
+    if (!c || !setup || !frame) return;
+    const now = new Date().toISOString();
+    const room = roomOf(setup);
+    if (room && Date.now() - this.kept.at > 60_000) this.kept = { at: Date.now(), kwh: chargeAt(now, c, layout, setup) };
+    const flow = flowAt(frame.time, c, layout, setup, this.kept.kwh);
+    if (this.machines.update(c, frame, flow, room ? this.kept.kwh / room : null, now)) this.invalidate();
+    this.inside.update(c, frame, now);
   }
 
   /** Real houses, roads and water, when the field has them. */
@@ -216,7 +298,9 @@ export class SceneManager {
     this.lighting.setSun(sun, cloud, minutes);
     this.materials.setLamps(this.lighting.lampLevel);
     this.place?.setLamps(this.lighting.lampLevel);
-    this.solar.setTilt(rowAngles(sun, rows, tracker));
+    const angles = rowAngles(sun, rows, tracker);
+    this.solar.setTilt(angles);
+    this.watch.setTilt(Object.fromEntries(rows.map((r, i) => [r.id, angles[i]])));
     this.refreshHeatmap();
     this.invalidate();
   }
@@ -241,6 +325,9 @@ export class SceneManager {
     this.crops.group.visible = layers.cropZones;
     this.crops.setPlantsVisible(!layers.shadeHeatmap);
     this.sensors.setVisible(layers.sensors);
+    this.machines.setLayers(layers.wires, layers.pipes, layers.sensors, layers.messages);
+    this.watch.setLayers(layers.cameras, layers.coverage);
+    this.inside.setVisible(layers.sensors);
     this.terrain.setHeatmapVisible(layers.shadeHeatmap);
     this.refreshHeatmap();
     this.invalidate();
@@ -255,6 +342,7 @@ export class SceneManager {
     this.frame = frame;
     if (this.sensors.update(frame)) this.invalidate();
     if (this.crops.setGrowth((zone) => frame.zones[zone.id])) this.invalidate();
+    this.showMachines();
     this.recolorCrops();
   }
 
@@ -262,7 +350,11 @@ export class SceneManager {
     this.selected = selected;
     this.solar.setSelected(selected.type === 'panel' ? selected.id : null, selected.panel);
     this.crops.setSelected(selected.type === 'crop_zone' ? selected.id : null);
-    this.sensors.setSelected(selected.type === 'sensor' ? selected.id : null);
+    const sensor = selected.type === 'sensor' ? selected.id : null;
+    this.sensors.setSelected(sensor);
+    this.machines.setSelected(sensor);
+    this.inside.show(sensor, this.controls, this.frame);
+    this.watch.setSelected(selected.type, selected.id);
     this.invalidate();
   }
 
@@ -313,6 +405,7 @@ export class SceneManager {
     this.lighting.setOpen(on);
     this.terrain.group.visible = !on;
     this.yard.group.visible = !on;
+    this.machines.group.visible = this.watch.group.visible = this.inside.group.visible = !on;
     if (this.place) this.place.group.visible = !on;
     this.labels.domElement.hidden = on;
     this.picker.setEnabled(!on);
@@ -324,10 +417,39 @@ export class SceneManager {
   }
 
   focusOn(selected: SelectedEntity): void {
-    const spot = locateEntity(this.layout, selected);
+    const spot = this.spotOf(selected);
     if (!spot) return;
     const { bearing } = this.camera.view();
-    this.camera.flyTo(spot, this.camera.distanceFor(spot.span), bearing, 20);
+    const small = selected.type === 'sensor' && spot.span < 5;
+    const trouble = selected.type === 'trouble' ? this.controls?.troubles.find((t) => t.id === selected.id) : undefined;
+    const kind = trouble?.kind;
+    if (kind && (KINDS[kind].sort === 'wire' || KINDS[kind].sort === 'water')) {
+      // From the track, where no row stands in between.
+      this.camera.flyTo(spot, this.camera.distanceFor(spot.span), spot.z > 0 ? 205 : 25, 34);
+      return;
+    }
+    if (trouble && kind && KINDS[kind].sort === 'wash') {
+      // The ladder leans on the west side and the person stands on the east side; a branch lies on the glass.
+      const west = kind === 'tool' || (kind === 'branch' && (this.watch.tilts[trouble.target] ?? 0) < 0);
+      this.camera.flyTo(spot, this.camera.distanceFor(spot.span), west ? 65 : 295, 28);
+      return;
+    }
+    // The meters of the pump face south.
+    this.camera.flyTo(spot, this.camera.distanceFor(spot.span), small ? (selected.id === '#power' || selected.id === '#salt' ? 285 : 345) : bearing, small ? 24 : 20);
+  }
+
+  private spotOf(selected: SelectedEntity): { x: number; y: number; z: number; span: number } | null {
+    const c = this.controls;
+    if (c && selected.type === 'camera') {
+      const cam = camsOf(c, this.layout).find((x) => x.id === selected.id);
+      return cam ? { x: cam.x, y: cam.height * 0.7, z: cam.z, span: 14 } : null;
+    }
+    if (c && selected.type === 'trouble') {
+      const trouble = c.troubles.find((t) => t.id === selected.id);
+      const spot = trouble && troubleSpot(trouble, this.layout);
+      return spot ? { ...spot, y: Math.max(0.4, spot.y), span: KINDS[trouble.kind].sort === 'wash' ? 9 : 4 } : null;
+    }
+    return locateEntity(this.layout, selected);
   }
 
   /** Tips the camera over from the map's top-down view into the 3D view. */
@@ -345,15 +467,95 @@ export class SceneManager {
     this.renderer.setSize(1600, 800, false);
     this.camera.resize(2);
     this.chooseDetail();
+    this.setNotes(false);
     this.renderer.render(this.scene, this.camera.camera);
+    this.setNotes(true);
     const picture = domElement.toDataURL('image/jpeg', 0.88);
     this.renderer.setPixelRatio(ratio);
     this.resize();
     return picture;
   }
 
+  /** Lines of light, view cones and coloured ground are for people, not for pictures. */
+  private setNotes(on: boolean): void {
+    this.machines.setGlow(on);
+    this.solar.showMarks(on);
+    this.machines.setLayers(this.layers?.wires ?? true, this.layers?.pipes ?? true, this.layers?.sensors ?? true, on && (this.layers?.messages ?? true));
+    this.watch.setNotes(on);
+    this.watch.setLayers(on ? (this.layers?.cameras ?? true) : true, on && (this.layers?.coverage ?? false));
+    this.inside.setVisible(on && (this.layers?.sensors ?? true));
+  }
+
+  /** Draws what one camera on the land sees, and says who and what is in its picture. */
+  look(canvas: HTMLCanvasElement, cam: Cam, night: boolean, target?: Spot, around = 3.2): { seen: Seen[]; dark: boolean } | null {
+    const { domElement } = this.renderer;
+    if (!this.controls || !domElement.width || !this.active || this.land.active) return null;
+    const width = Math.min(canvas.width, domElement.width, Math.floor((domElement.height * 16) / 9));
+    const height = Math.round((width * 9) / 16);
+    this.watch.animate(Date.now(), 1);
+    const away = target ? Math.max(1, Math.hypot(target.x - cam.x, target.z - cam.z)) : 0;
+    const aim = target
+      ? { bearing: bearingTo(cam, target), down: THREE.MathUtils.radToDeg(Math.atan2(cam.height - 0.2 - target.y, away)) }
+      : (this.watch.aimOf(cam.id) ?? { bearing: cam.bearing, down: 8 });
+    const wide = target ? THREE.MathUtils.clamp(2 * THREE.MathUtils.radToDeg(Math.atan(around / away)), 5, CAM_VIEW) : CAM_VIEW;
+    const turn = THREE.MathUtils.degToRad(aim.bearing);
+    this.eye.fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(wide / 2)) / this.eye.aspect));
+    this.eye.updateProjectionMatrix();
+    this.eye.position.set(cam.x + Math.sin(turn) * 0.45, cam.height - 0.2, cam.z - Math.cos(turn) * 0.45);
+    this.eye.rotation.set(-THREE.MathUtils.degToRad(aim.down), -turn, 0, 'YXZ');
+    const row = cam.role === 'wash' ? this.layout.rows.find((r) => r.id === cam.id) : undefined;
+    if (row) {
+      // It rides on the glass, so it leans over together with the row.
+      const lean = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -(this.watch.tilts[row.id] ?? 0));
+      const pivot = new THREE.Vector3(row.center.x, row.height, 0);
+      this.eye.position.sub(pivot).applyQuaternion(lean).add(pivot);
+      this.eye.quaternion.premultiply(lean);
+    }
+
+    const { site } = this.layout;
+    const { date } = siteClock(this.iso, site.timeZone);
+    const dark = night || sunAt(this.iso, site.origin).direction.y < -0.02;
+    if (dark) this.lighting.setSun(sunAt(siteTimeToIso(date, 720, site.timeZone), site.origin), INFRARED, 720);
+    const ratio = this.renderer.getPixelRatio();
+    this.setNotes(false);
+    this.chooseDetail(this.eye);
+    this.renderer.setViewport(0, 0, width / ratio, height / ratio);
+    this.renderer.setScissor(0, 0, width / ratio, height / ratio);
+    this.renderer.setScissorTest(true);
+    this.renderer.shadowMap.autoUpdate = true;
+    this.renderer.render(this.scene, this.eye);
+    canvas.getContext('2d')!.drawImage(domElement, 0, domElement.height - height, width, height, 0, 0, canvas.width, canvas.height);
+
+    const seen: Seen[] = [];
+    const turned: Cam = { ...cam, bearing: aim.bearing, ...(row && { x: this.eye.position.x, height: this.eye.position.y }) };
+    for (const { id, name, box, at } of this.watch.subjects(Date.now())) {
+      if (!sees(turned, at, this.layout, this.watch.tilts)) continue;
+      const area = new THREE.Box2();
+      const p = new THREE.Vector3();
+      let behind = false;
+      for (let i = 0; i < 8; i++) {
+        p.set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).project(this.eye);
+        if (p.z > 1) behind = true;
+        area.expandByPoint(new THREE.Vector2(p.x / 2 + 0.5, 0.5 - p.y / 2));
+      }
+      const [x0, y0, x1, y1] = [Math.max(0, area.min.x), Math.max(0, area.min.y), Math.min(1, area.max.x), Math.min(1, area.max.y)];
+      if (!behind && x1 - x0 > 0.004 && y1 - y0 > 0.004) seen.push({ id, name, x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
+    }
+
+    this.setNotes(true);
+    if (dark) this.setTime(this.iso);
+    const size = this.renderer.getSize(new THREE.Vector2());
+    this.renderer.setScissorTest(false);
+    this.renderer.setViewport(0, 0, size.x, size.y);
+    // Puts the normal view back before anyone sees the change.
+    if (this.covered) this.invalidate();
+    else this.draw();
+    return { seen, dark };
+  }
+
   dispose(): void {
     this.active = false;
+    this.awake.abort();
     cancelAnimationFrame(this.frameId);
     this.resizer.disconnect();
     this.picker.dispose();
@@ -389,14 +591,36 @@ export class SceneManager {
     else if (this.walker.active) this.walker.update(now);
     else this.camera.update(now);
     this.picker.update();
-    if (!this.dirty) return;
+    // When a frame takes long, the small things that move by themselves wait a little longer.
+    if (this.drewAt) this.beat = THREE.MathUtils.clamp(this.beat * 0.8 + (now - this.drewAt) * 0.44, 33, 260);
+    this.drewAt = 0;
+    const moves = this.moveAlong(now);
+    if (!this.dirty && !moves) return;
+    const asked = this.dirty;
     this.dirty = false;
+    // The current throws no shadow, so the shadows can stay as they are.
+    this.renderer.shadowMap.autoUpdate = asked || moves === 'work';
     this.draw();
-    if (this.monitor.sample(now)) {
+    this.drewAt = now;
+    if (asked && this.monitor.sample(now)) {
       this.lighting.setShadowSize(this.monitor.quality > 0.7 ? 2048 : 1536);
       this.resize();
     }
   };
+
+  /** Current, water, machines, animals: true or 'work' when the picture has to be drawn again. */
+  private moveAlong(now: number): boolean | 'work' {
+    if (this.covered || this.land.active || now - this.lastBeat < this.beat) return false;
+    const step = Math.min(0.12, (now - this.lastBeat) / 1000);
+    this.lastBeat = now;
+    const works = this.watch.animate(Date.now(), step);
+    const { x, y } = this.renderer.getSize(this.size);
+    const seconds = this.still.matches ? 0 : now / 1000;
+    const flows = this.machines.animate(seconds, step, this.camera.camera.position, x, y);
+    if (works) return 'work';
+    return flows && !this.still.matches && now - this.lastInput < LIVELY;
+  }
+  private readonly size = new THREE.Vector2();
 
   private draw(): void {
     this.chooseDetail();
@@ -406,8 +630,7 @@ export class SceneManager {
   }
 
   /** Picks close-up or simple models for everything, from where the camera stands now. */
-  private chooseDetail(): void {
-    const { camera } = this.camera;
+  private chooseDetail(camera: THREE.PerspectiveCamera = this.camera.camera): void {
     camera.updateMatrixWorld();
     camera.getWorldDirection(this.lookDirection);
     const tall = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
@@ -456,7 +679,8 @@ export class SceneManager {
 
   private pickTargets(): THREE.Object3D[] {
     const list: THREE.Object3D[] = [];
-    if (this.layers?.sensors) list.push(...this.sensors.targets);
+    if (this.layers?.sensors) list.push(...this.sensors.targets, ...this.machines.targets);
+    if (this.layers?.cameras) list.push(...this.watch.targets);
     if (this.layers?.solarPanels) list.push(this.solar.pickTarget);
     if (this.layers?.cropZones) list.push(...this.crops.pickTargets);
     return list;
@@ -469,7 +693,9 @@ export class SceneManager {
   }
 
   private identify(hit: THREE.Intersection): Hit | null {
-    const { sensorId, zoneId } = hit.object.userData;
+    const { sensorId, zoneId, cameraId, troubleId } = hit.object.userData;
+    if (cameraId) return { type: 'camera', id: cameraId };
+    if (troubleId) return { type: 'trouble', id: troubleId };
     if (sensorId) return { type: 'sensor', id: sensorId };
     if (zoneId) return { type: 'crop_zone', id: zoneId };
     if (hit.instanceId === undefined) return null;
@@ -477,7 +703,12 @@ export class SceneManager {
   }
 
   private describe({ type, id, panel }: Hit): string {
-    const { rows, zones, sensors } = this.layout;
+    const { rows, zones } = this.layout;
+    if (type === 'camera') return camsOf(this.controls!, this.layout).find((x) => x.id === id)?.name ?? '';
+    if (type === 'trouble') {
+      const trouble = this.controls?.troubles.find((t) => t.id === id);
+      return trouble ? KINDS[trouble.kind].label : '';
+    }
     if (type === 'panel') {
       const kw = this.frame?.rowKw[id];
       const row = rows.find((r) => r.id === id);
@@ -486,6 +717,7 @@ export class SceneManager {
       if (this.selected.type === 'panel' && this.selected.id === id) return `${name}. Drag to move the row`;
       if (kw === undefined) return name;
       if (this.running?.wet.includes(id)) return `${name}: being washed`;
+      if (this.running?.dead.includes(id)) return `${name}: no power, its cable or fuse is broken`;
       if (this.running?.off.includes(id)) return `${name}: turned off`;
       const list = conditionsOf(this.layout.site.id, row, this.running?.washed.includes(id));
       return `${name}: ${Math.round((kw * 1000 * list[panel - 1].health) / list.reduce((s, p) => s + p.health, 0))} W`;
@@ -496,6 +728,6 @@ export class SceneManager {
       const growth = reading?.growth;
       return growth ? `${name}: ${growth.stage.toLowerCase()}` : name;
     }
-    return sensors.find((s) => s.id === id)!.name;
+    return sensorsOf(this.layout).find((s) => s.id === id)!.name;
   }
 }

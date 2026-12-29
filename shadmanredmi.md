@@ -14,6 +14,10 @@ It starts with two made-up sample fields, one in Spain and one in Tetulia, Bangl
 
 ## What is new
 
+- **See everything work in 3D** (test mode): every sensor with its cable and a look inside it, the electric current in the wires, the water in the pipes, and the messages the sensors send.
+- **Cameras:** the best places for them, a drawn picture from each one by day and night, and a security watch.
+- **Wiring plan:** power, volts and amps in every cable, and the water plan next to it.
+- **Problems to try:** twelve things that can go wrong, such as a cut cable or a branch in front of the washing machine. You see how the app finds them and how to repair them. See [Cameras, wiring and problems](#cameras-wiring-and-problems).
 - **Control panel with everything in one place** (test mode): every sensor on and off, pull data, history and your own limits; solar on and off for each row; cleaning pump; a valve for each crop; own rules; one-press modes; lights, cameras, gate and siren; an emergency stop and a PIN lock. See [Control panel](#control-panel).
 - **Parts list with costs**, counted from the design.
 - **Customer list**, with the fields and offers of each customer.
@@ -172,7 +176,7 @@ The strip at the top shows all the panels of the row. Dirty panels, hot spots an
 - **Needs attention** lists the warnings: "Now", "Soon" or "When you can". The number on the Control button shows how many need a look now or soon.
 - **Weather this week** comes from Open-Meteo, after you press "Get the forecast".
 
-The page has eight parts:
+The page has eleven parts:
 
 | Part | What you can do there |
 | --- | --- |
@@ -181,7 +185,10 @@ The page has eight parts:
 | Solar | Turn the solar off and on, for the whole field or for single rows. Tilt a row or a group by itself. Choose who gets the power first: the farm, the battery or the grid |
 | Watering | Start and stop the pump, water one crop through its own **valve**, set watering times, or let the app water when the soil gets too dry |
 | Cleaning | Wash all rows or some of them, on set days or when dust costs too much. A row is off while it is washed |
-| Lights and gate | Lights, three cameras, the gate, the siren and the PIN lock |
+| Cameras | The picture of every camera, the security watch, and where the cameras stand |
+| Wiring | Where the current and the water go, with the numbers |
+| Problems | What is broken or blocked, how the app knows, and how to repair it. Also the place to try a problem |
+| Lights and gate | Lights, cameras on and off, the gate, the siren and the PIN lock |
 | Own rules | "If the wind is above 60 km/h, then lay the panels flat". Up to 12 rules |
 | History | The last 200 changes, with the time and the name |
 
@@ -191,11 +198,45 @@ The page has eight parts:
 
 **A switch does not make panels safe to touch.** In daylight the panels and their cables always carry a dangerous voltage. Only an electrician should work on them.
 
-**The PIN lock is a light lock**, not a login. Without the PIN a worker can use the emergency stop, the pump, the valves, washing, the lights and the siren, and pull data. Everything else asks for the PIN, which then counts for 10 minutes. It stops wrong presses, but someone who knows computers can get past it. If you forget it, save a backup file, clear the data of this website in your browser and open the backup again; the PIN is not in the backup.
+**The PIN lock is a light lock**, not a login. Without the PIN a worker can use the emergency stop, the pump, the valves, washing, the lights and the siren, pull data, and say that a problem is fixed. Everything else asks for the PIN, which then counts for 10 minutes. It stops wrong presses, but someone who knows computers can get past it. If you forget it, save a backup file, clear the data of this website in your browser and open the backup again; the PIN is not in the backup.
 
 Some numbers are our own estimates: dust costs 0.2% more power each day, washing takes 2 minutes a row and 2 litres a panel, and an hour of water makes the soil 6% wetter. The sensor history from before you first used the page is an example worked out by the app.
 
 The app works only while it is open. When you open it again, it works out what the watering times would have done since then, for a week at most. A real control box on the land would keep going by itself.
+
+## Cameras, wiring and problems
+
+**Everything here is a practice field.** No sensor, cable or camera is connected. The pictures are drawn from the 3D field, and the problems are ones that you place yourself.
+
+### See it work in 3D
+
+Under **Layers** you can switch each of these on and off: cables and current, water pipes, sensor messages, cameras, and what the cameras see. The lights in the cables run faster when more power flows, and stop at night. Click a sensor and press "Zoom in here" to look inside it: the ground opens to show the soil probe, with a label for each part.
+
+The current, the sun and the weather follow the time you set in the 3D view. The pump, the washing machine and the visitors follow the real clock.
+
+### Cameras
+
+- **Best places:** the app puts one camera at the gate and one at the pump. Each next camera goes where it adds the most ground that nobody sees yet, up to 10 cameras. It counts on usual cameras that look 90° wide and can tell a person apart up to 45 m away. Panels, the cabin and the tank block the view; trees and tall crops are not counted.
+- **Blind spots stay.** In the Vega demo field, 10 cameras see about 72% of the ground. In a large field with many rows it is less. Pull a camera on the plan, or turn it, and see what changes.
+- **Security watch:** try a person, a cow or a dog that comes in through the gate. A box marks them in the picture. In the test the app knows where they are; a real camera needs its own program to recognise people and animals, and it makes mistakes.
+- **Follow the work:** the camera that sees it best turns to a visitor, a problem, the washing machine or a bed that gets water.
+
+### Wiring plan
+
+The plan shows the power (kW), volts and amps of every cable, from the rows to the inverters, the pump, the battery and the grid, and the water below it. Press a part to read more, and to see it in the field. **All numbers are estimates from usual sizes**: 650 V from the rows and 400 V behind the inverters. It is not a plan to build from. An electrician must make and check the real one.
+
+### Problems you can try
+
+| Where | What can go wrong | How the app finds it |
+| --- | --- | --- |
+| Sensor | Empty battery, loose cable, dirty sensor, wrong value | No more messages, or a value that sinks or jumps |
+| Cable | Cut cable, blown fuse | The cable test of the inverter, the power meter, a camera |
+| Washing | A branch, a ladder or a person in the way | The bumper and the motor of the machine, a camera |
+| Watering | Clogged pipe, stuck valve, leaking pipe | Flow meter, pressure gauge, valve, soil sensor, a camera |
+
+The app compares all these signs and says how sure it is: "Almost sure" with three signs or more, "Probably" with two. When nothing can see or measure the place, it says so. The washing machine carries its own small camera, because nobody can see the top of the glass from the ground.
+
+The machine or the water stops by itself, and the job stands in the work list with the steps to repair it. After "It is fixed" the washing or the watering goes on where it stopped.
 
 ## Pest watch
 
@@ -309,6 +350,9 @@ The rules are ready in `src/data/controlDo.ts`: `apply` takes one command and gi
 | Power meter for each row, or inverters that report each row | Finds weak rows | A sensor on every panel costs too much for most farms |
 | Sticky traps, and one trap camera to try | Counts insects | It makes mistakes; start with cards counted by hand |
 | Entry camera with a SIM card and a small solar panel | People and animals at the gate | Put up a sign that a camera is watching |
+| Pump camera and field cameras that can turn | Watch the work, look at a problem | Ask the shop how far they see at night. The Cameras page says how many and where |
+| Flow meter and pressure gauge at the pump | Tell a clogged pipe from a leak | Both are needed for that |
+| Bumper switch and a small camera on the washing machine | Stops it before a branch or a person | The bumper must stop the machine by itself, also without internet |
 | Valves with a motor, one for each crop | Water for one crop at a time | They should close by themselves when the power fails |
 | Switch that cuts the solar power, for each inverter | Solar off from far away, and the emergency stop | An electrician must choose and fit it. Add a real red button on the land too |
 | Washing robot or spray line, with its own pump and a dust sensor | Clean panels | Soft water only |
@@ -404,7 +448,7 @@ To change or delete a field, open the menu and press **Edit** next to its name. 
 
 ## What is saved, and what goes over the internet
 
-Fields, designs, prices, offers, your logo, customers, the work list, floors you counted, the control panel with its PIN, the photo diary and the weather are saved in your browser on this computer only. Clearing the browser's data deletes them. Removing a field also removes its history and diary. The app has no server of its own, so two people on two computers do not see the same control panel. It uses the internet for these things:
+Fields, designs, prices, offers, your logo, customers, the work list, floors you counted, the control panel with its PIN, camera places and problems, the photo diary and the weather are saved in your browser on this computer only. Clearing the browser's data deletes them. Removing a field also removes its history and diary. The app has no server of its own, so two people on two computers do not see the same control panel. It uses the internet for these things:
 
 - **The Earth map and the real surroundings** from OpenFreeMap. Their server can see which area you look at and where your field is, to about 2 km. The surroundings load by themselves when you open a field, except the Vega demo field; switch them off under Layers. The heights, borders, floods, power lines, soil and storms are part of the app.
 - **Satellite photos** from Esri, only with your own key.
@@ -612,6 +656,11 @@ src/
 │   ├── sensors.ts            All sensors, their history and the file for Excel
 │   ├── powerFlow.ts          Where the solar power goes: farm, battery or grid
 │   ├── pin.ts                The PIN lock
+│   ├── equipment.ts          Where the machines, cables, pipes and meters are
+│   ├── wiring.ts             Power, volts and amps in every cable
+│   ├── cameras.ts            Best places for cameras, and what each one sees
+│   ├── watch.ts              Visitors, the work, and which camera turns to it
+│   ├── trouble.ts            Things that go wrong, how they are found and repaired
 │   ├── panelTypes.ts         Three types of panel in three sizes
 │   ├── parts.ts              Counts the parts of a design
 │   ├── ownPower.ts           Power used on the spot, and what a battery adds
@@ -638,6 +687,7 @@ src/
 ├── geo/
 │   ├── projection.ts         Longitude/latitude to metres and back
 │   ├── shapes.ts             Sums with outlines: area, inside or outside
+│   ├── fence.ts              The fence and its gates
 │   ├── sunPosition.ts        Sun position and the field's local time
 │   ├── skyline.ts            Shade of buildings
 │   └── shadeModel.ts         Panel tilt, shade and the daily light map
@@ -665,7 +715,7 @@ src/
 │   ├── RaycastController.ts  Finds what is under the mouse
 │   ├── PerformanceMonitor.ts Lowers resolution and detail if drawing is slow
 │   ├── houseTextures.ts      Walls, windows and tin roofs
-│   └── builders/             Land and trees, real surroundings, farmyard, solar panels, crops, sensors
+│   └── builders/             Land and trees, real surroundings, farmyard, solar panels, crops, sensors, cables and pipes, cameras and visitors, the inside of a sensor
 ├── components/               Earth map, field menu and form, map drawing, dashboard, ribbons, layers, row editor, planning tools, control panel, pest watch, water, work list, offer, reports, research page
 └── types/platform.ts         The shape of all the data
 public/

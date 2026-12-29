@@ -19,6 +19,15 @@ const LAYERS: { key: keyof LayerVisibility; label: string }[] = [
   { key: 'shadeHeatmap', label: 'Daily light map' },
 ];
 
+/** Things that only the 3D view shows. */
+const MACHINES: { key: keyof LayerVisibility; label: string }[] = [
+  { key: 'wires', label: 'Cables and current' },
+  { key: 'pipes', label: 'Water pipes' },
+  { key: 'messages', label: 'Sensor messages' },
+  { key: 'cameras', label: 'Cameras' },
+  { key: 'coverage', label: 'What cameras see' },
+];
+
 const TINTS: { tint: CropTint; label: string }[] = [
   { tint: 'natural', label: 'Crop type' },
   { tint: 'moisture', label: 'Soil moisture' },
@@ -42,7 +51,7 @@ export function LayerControlPanel() {
   const [open, setOpen] = useState(() => window.innerWidth >= 768);
   const { layers, cropTint, viewMode, toggleLayer, setCropTint } = usePlatformStore();
   const rows =
-    viewMode === '3d' ? LAYERS : [...LAYERS, { key: 'streetMap' as const, label: 'Street map (2D)' }];
+    viewMode === '3d' ? [...LAYERS, ...MACHINES] : [...LAYERS, { key: 'streetMap' as const, label: 'Street map (2D)' }];
 
   const scale = layers.shadeHeatmap
     ? LIGHT_SCALE

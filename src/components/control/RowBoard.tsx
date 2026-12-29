@@ -1,18 +1,19 @@
-import { holdOf, holdText, rowOff, turns, washing, type Controls } from '../../data/control';
+import { dead, holdOf, holdText, rowOff, turns, washing, type Controls } from '../../data/control';
 import type { PanelRow, SiteLayout } from '../../types/platform';
 import { quietButton } from '../Readings';
 
-type State = 'on' | 'held' | 'off' | 'wet';
+type State = 'on' | 'held' | 'off' | 'wet' | 'dead';
 
 const LOOKS: Record<State, { fill: string; label: string }> = {
   on: { fill: 'bg-chart', label: 'On' },
   held: { fill: 'bg-chart-pick', label: 'Held at an angle' },
   off: { fill: 'bg-well ring-2 ring-alert ring-inset', label: 'Off' },
   wet: { fill: 'row-wet', label: 'Being washed' },
+  dead: { fill: 'row-dead', label: 'Broken cable or fuse' },
 };
 
 const stateOf = (c: Controls, row: PanelRow): State =>
-  washing(c, row.id) ? 'wet' : rowOff(c, row.id) ? 'off' : turns(row) && holdOf(c, row.id) !== null ? 'held' : 'on';
+  dead(c, row.id) ? 'dead' : washing(c, row.id) ? 'wet' : rowOff(c, row.id) ? 'off' : turns(row) && holdOf(c, row.id) !== null ? 'held' : 'on';
 
 /** The field from above. Every bar is a panel row that can be chosen. */
 export function RowBoard(props: { c: Controls; layout: SiteLayout; chosen: string[]; onChoose: (rows: string[]) => void }) {

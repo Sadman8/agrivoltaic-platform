@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { create } from 'zustand';
 import { alertsOf, type Alert } from '../data/alerts';
 import { holdOf, newControls, runningOf, turns, type Controls } from '../data/control';
-import { apply, caughtUp, ruled, type Command } from '../data/controlDo';
+import { apply, caughtUp, nextFound, ruled, type Command } from '../data/controlDo';
 import { readControls, writeControls } from '../data/controlKeep';
 import { forgetDiary } from '../data/diary';
 import {
@@ -22,7 +22,11 @@ import type { SiteLayout } from '../types/platform';
 import { forgetKept, keptOf } from './useKept';
 import { usePlatformStore } from './usePlatformStore';
 
+export type ControlTab = 'overview' | 'sensors' | 'solar' | 'water' | 'cleaning' | 'cameras' | 'wiring' | 'troubles' | 'guard' | 'rules' | 'history';
+
 interface ControlState {
+  /** The part of the control panel that is open. */
+  tab: ControlTab;
   controls: Record<string, Controls>;
   forecasts: Record<string, Forecast>;
   weather: 'idle' | 'loading' | 'failed';
@@ -46,6 +50,7 @@ export const useControlStore = create<ControlState>(() => ({
   pinned: hasPin(),
   openUntil: 0,
   waiting: null,
+  tab: 'overview',
 }));
 
 const { getState, setState } = useControlStore;
@@ -73,7 +78,16 @@ function keep(id: string, next: Controls): void {
   showRunning();
 }
 
-const setupOf = (id: string): PowerSetup => ({ use: keptOf('power', id, powerUse), pump: keptOf('water', id, pumpSetup) });
+/** Opens the control panel at one of its parts. */
+export function openControl(tab: ControlTab): void {
+  setState({ tab });
+  usePlatformStore.getState().openTool('control');
+}
+
+/** The controls of the field on screen. */
+export const controlsNow = (): Controls => controlsOf(getState().controls, field());
+
+export const setupOf = (id: string): PowerSetup => ({ use: keptOf('power', id, powerUse), pump: keptOf('water', id, pumpSetup) });
 
 /** Writes down how full the battery is, before something changes that fills or empties it. */
 function charged(c: Controls, now: string, layout: SiteLayout): Controls {
@@ -173,7 +187,7 @@ function tick(): void {
 /** Things that take less than ten seconds to matter: what is due then is done on time. */
 function nextDue(): number {
   const c = getState().controls[field().site.id];
-  const ends = [c?.siren, c?.wash?.until, ...Object.values(c?.pump?.zones ?? {})].filter((t) => typeof t === 'string').map((t) => Date.parse(t));
+  const ends = [c?.siren, c && nextFound(c, field())?.at, c?.wash?.held ? null : c?.wash?.until, ...Object.values(c?.pump?.zones ?? {})].filter((t) => typeof t === 'string').map((t) => Date.parse(t));
   return Math.max(250, Math.min(10_000, ...ends.map((t) => t - Date.now() + 50)));
 }
 

@@ -1,6 +1,6 @@
 import { formatClock, siteClock } from '../geo/sunPosition';
 import type { EntityType, SiteLayout } from '../types/platform';
-import { ACTS, holdOf, holdText, OWN_SENSORS, pumpBlock, saltLimit, soilsAt, ruleText, turns, type Controls } from './control';
+import { ACTS, holdOf, holdText, levelSaid, OWN_SENSORS, pumpBlock, saltLimit, saltSaid, soilsAt, ruleText, turns, unheard, type Controls } from './control';
 import { spotOf } from './cropLight';
 import { CROPS } from './crops';
 import { daysOf, strongWind, type Forecast } from './forecast';
@@ -10,6 +10,7 @@ import { conditionsOf, FAULT_NAMES, type PanelFault } from './panelHealth';
 import { threatsFor } from './pestRisk';
 import { resultsOf } from './results';
 import { lastSent, sensorsOf, valueAt } from './sensors';
+import { findingOf, sortOf } from './trouble';
 
 /** Everything that needs attention in one field, the most urgent first. */
 
@@ -26,7 +27,7 @@ export interface Alert {
   /** Something in the field to look at. */
   at?: { type: EntityType; id: string; panel?: number };
   /** Or the page that has more about it. */
-  page?: 'pests' | 'layout';
+  page?: 'pests' | 'layout' | 'control';
 }
 
 const HEAVY_RAIN = 50;
@@ -90,16 +91,21 @@ export function alertsOf(layout: SiteLayout, c: Controls, forecast: Forecast | n
   const list: Alert[] = [];
   const { zones, site } = layout;
   const { date: today, minutes } = siteClock(now, site.timeZone);
-  const { level, salt } = c.readings;
+  const [level, salt] = [levelSaid(c), saltSaid(c)];
   const growing = zones
     .map((z) => zoneOn(z, dayNumber(today)))
     .filter((z) => growthOn(z, today, spotOf(layout, z)).standing);
 
-  const off = (id: string) => c.sensorsOff.includes(id);
+  const off = (id: string) => unheard(c, id);
   if (c.stopped) {
     list.push({ id: 'stop', level: 'urgent', title: 'The emergency stop is on', help: 'Release it on the Control page once everyone is safe.' });
   } else if (c.solarOff && layout.rows.length) {
     list.push({ id: 'solar', level: 'soon', title: 'The solar is turned off', help: 'The field makes no power until you turn it on.' });
+  }
+  for (const t of c.troubles) {
+    if (!t.found) continue;
+    const { title, did } = findingOf(t, c, layout, now);
+    list.push({ id: `trouble ${t.id}`, level: sortOf(t) === 'sensor' ? 'soon' : 'urgent', title, help: `${did} This is a test.`, at: { type: 'trouble', id: t.id } });
   }
   const blind = [
     off(OWN_SENSORS.level) && 'the flood stop',

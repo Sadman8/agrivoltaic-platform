@@ -1,6 +1,7 @@
 import { CircleAlert, Info, TriangleAlert, type LucideIcon } from 'lucide-react';
 import { useState } from 'react';
 import { LEVEL_NAMES, type Alert, type Level } from '../data/alerts';
+import { openControl } from '../store/useControlStore';
 import { usePlatformStore } from '../store/usePlatformStore';
 import { quietButton } from './Readings';
 
@@ -43,6 +44,9 @@ export function AlertList({ alerts }: { alerts: Alert[] }) {
                 >
                   Show in the field
                 </button>
+              )}
+              {a.at?.type === 'trouble' && (
+                <button type="button" onClick={() => openControl('troubles')} className={quietButton}>How to repair it</button>
               )}
               {a.page && usePlatformStore.getState().tool !== a.page && (
                 <button type="button" onClick={() => openTool(a.page!)} className={quietButton}>

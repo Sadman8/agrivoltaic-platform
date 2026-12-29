@@ -33,11 +33,17 @@ import {
   type SensorValues,
   type Visit,
   type WaterTime,
+  levelSaid,
+  saltSaid,
+  unheard,
+  waterNow,
 } from './control';
+import { MOST_CAMS, type Cam } from './cameras';
 import { spotOf } from './cropLight';
 import { gustNow, rainOn, type Forecast } from './forecast';
 import { dayNumber, growthOn, zoneOn } from './growthModel';
 import { sensorsOf } from './sensors';
+import { findingOf, inText, KINDS, MOST_TROUBLES, noticedAt, sortOf, targetName, washHit, type Trouble, type TroubleKind } from './trouble';
 import { airTemperature } from './weather';
 
 /** Carries out what the control panel asks for, the way the box on the land should. */
@@ -46,7 +52,7 @@ type Settings = Pick<
   Controls,
   | 'pumpMinutes' | 'timesPaused' | 'autoWater' | 'saltStop' | 'floodAt' | 'autoFlat' | 'windLimit' | 'first' | 'reserve'
   | 'autoWash' | 'washDays' | 'washFrom' | 'washStart' | 'every' | 'lights' | 'gateNight' | 'sirenAuto' | 'watch'
-  | 'fieldCam' | 'pumpCam' | 'trapLimit' | 'name'
+  | 'fieldCam' | 'pumpCam' | 'follow' | 'trapLimit' | 'name'
 >;
 
 export type Command =
@@ -72,7 +78,10 @@ export type Command =
   | { do: 'forgetRule'; id: string }
   | { do: 'pretend'; change: Partial<SensorValues & { dust: number }> }
   | { do: 'count'; date: string; insects: number | null }
-  | { do: 'visit'; kind: Visit['kind'] }
+  | { do: 'visit'; kind: Visit['kind']; animal?: Visit['animal'] }
+  | { do: 'trouble'; kind: TroubleKind; target: string; spot?: number }
+  | { do: 'fixed'; id: string }
+  | { do: 'cams'; cams: Cam[] | null }
   | { do: 'seen' };
 
 const MOST_LINES = 200;
@@ -97,7 +106,9 @@ function noted(c: Controls, at: string, who: string, text: string, key?: string)
 function marked(c: Controls, layout: SiteLayout): Controls {
   const { at, level, salt } = c.readings;
   const soil = Object.fromEntries(Object.entries(soilsAt(c, layout, at)).map(([id, v]) => [id, Math.round(v * 10) / 10]));
-  const point = { at, level, salt, dust: Math.round(dustMean(c, layout, at) * 10) / 10, on: Math.round(shareOn(c, layout) * 100) / 100, soil, silent: c.sensorsOff };
+  const { flow, pressure } = waterNow(c, layout, at);
+  const silent = sensorsOf(layout).map((s) => s.id).filter((id) => unheard(c, id));
+  const point = { at, level, salt, flow: Math.round(flow), pressure, dust: Math.round(dustMean(c, layout, at) * 10) / 10, on: Math.round(shareOn(c, layout) * 100) / 100, soil, silent };
   return { ...c, past: [...c.past, point].slice(-MOST_POINTS) };
 }
 
@@ -106,6 +117,10 @@ const movedTo = (c: Controls, at: string, layout: SiteLayout) => marked(settled(
 const minutesBetween = (from: string, to: string) => Math.max(1, Math.round((Date.parse(to) - Date.parse(from)) / 60_000));
 
 /* Water */
+
+/** What keeps water from a bed, once it was found. */
+const blockedBed = (c: Controls, zone: string): Trouble | undefined =>
+  c.troubles.find((t) => t.found !== null && t.target === zone && sortOf(t) === 'water');
 
 /** Closes the water to some beds, or to all; the pump stops with the last one. */
 function pumpEnds(c: Controls, at: string, who: string, layout: SiteLayout, zones?: string[], why = ''): Controls {
@@ -120,7 +135,12 @@ function pumpEnds(c: Controls, at: string, who: string, layout: SiteLayout, zone
 function pumpStarts(c: Controls, at: string, minutes: number, who: string, layout: SiteLayout, zones?: string[], byItself = false): Controls {
   const block = byItself ? autoPumpBlock(c, layout) : pumpBlock(c, layout);
   if (block) return noted(c, at, 'Safety stop', `Pump not started: ${block}`, 'pump block');
-  const beds = layout.zones.filter((z) => (!zones || zones.includes(z.id)) && !c.closed.includes(z.id));
+  const asked = layout.zones.filter((z) => (!zones || zones.includes(z.id)) && !c.closed.includes(z.id));
+  const beds = asked.filter((z) => !blockedBed(c, z.id));
+  if (asked.length && !beds.length) {
+    const { kind } = blockedBed(c, asked[0].id)!;
+    return noted(c, at, 'Safety stop', `Pump not started: ${KINDS[kind].label.toLowerCase()} at ${asked[0].name.toLowerCase()}`, 'pump block');
+  }
   if (!beds.length) return noted(c, at, 'Safety stop', 'Pump not started: the valves are closed', 'pump block');
   const next = movedTo(c, at, layout);
   const until = later(at, minutes);
@@ -128,7 +148,7 @@ function pumpStarts(c: Controls, at: string, minutes: number, who: string, layou
   const all = { ...running };
   for (const { id } of beds) if (!all[id] || all[id] < until) all[id] = until;
   const what = beds.length === layout.zones.length ? 'all beds' : beds.length === 1 ? beds[0].name.toLowerCase() : `${beds.length} beds`;
-  return noted({ ...next, pump: { from: next.pump?.from ?? at, zones: all } }, at, who, `Watering ${what} for ${minutesText(minutes)}`);
+  return marked(noted({ ...next, pump: { from: next.pump?.from ?? at, zones: all } }, at, who, `Watering ${what} for ${minutesText(minutes)}`), layout);
 }
 
 /** Beds with a crop on them whose soil is too dry for it, and how long they need water. */
@@ -146,13 +166,13 @@ export function dryBeds(c: Controls, layout: SiteLayout, at: string): { id: stri
 
 /** A bed whose soil probes are all off or broken: nobody knows how dry it is. */
 export const isBlind = (c: Controls, layout: SiteLayout, zone: string): boolean =>
-  !layout.sensors.some((s) => s.kind === 'soil' && s.zoneId === zone && s.online && !c.sensorsOff.includes(s.id));
+  !layout.sensors.some((s) => s.kind === 'soil' && s.zoneId === zone && s.online && !unheard(c, s.id));
 
 function waterDry(c: Controls, at: string, layout: SiteLayout): Controls {
   if (!c.autoWater || c.timesPaused || autoPumpBlock(c, layout)) return c;
   let next = c;
   for (const { id, minutes } of dryBeds(c, layout, at)) {
-    if (c.closed.includes(id) || isBlind(c, layout, id) || c.pump?.zones[id]) continue;
+    if (c.closed.includes(id) || isBlind(c, layout, id) || c.pump?.zones[id] || blockedBed(c, id)) continue;
     next = pumpStarts(next, at, minutes, 'Water by soil', layout, [id], true);
   }
   return next;
@@ -171,8 +191,8 @@ function washStarts(c: Controls, at: string, who: string, layout: SiteLayout, ro
 
 function washEnds(c: Controls, at: string, who: string, layout: SiteLayout, why = ''): Controls {
   if (!c.wash) return c;
-  const { from, rows } = c.wash;
-  const done = rows.slice(0, Math.floor((Date.parse(at) - Date.parse(from)) / 60_000 / WASH_MINUTES + 0.01));
+  const { from, rows, held: stuck } = c.wash;
+  const done = rows.slice(0, Math.floor((Date.parse(stuck?.at ?? at) - Date.parse(from)) / 60_000 / WASH_MINUTES + 0.01));
   const washed = { ...c.washed, ...Object.fromEntries(done.map((id) => [id, at])) };
   const text = done.length ? `Washing finished: ${rowsText(done, layout)}` : 'Washing stopped before the first row was clean';
   return marked(noted({ ...settled(c, at, layout), wash: null, washed }, at, who, `${text}${why}`), layout);
@@ -180,17 +200,71 @@ function washEnds(c: Controls, at: string, who: string, layout: SiteLayout, why 
 
 /* Things that happen by themselves */
 
+/* What went wrong */
+
+/** The sensors or a camera noticed it: from here on the app knows, and keeps the work away from it. */
+function found(c: Controls, id: string, at: string, layout: SiteLayout): Controls {
+  const trouble = c.troubles.find((t) => t.id === id)!;
+  const { title } = findingOf(trouble, c, layout, at);
+  const know = (rest?: number) => c.troubles.map((t) => (t.id === id ? { ...t, found: at, ...(rest && { rest }) } : t));
+  switch (sortOf(trouble)) {
+    case 'wash':
+      return noted({ ...c, troubles: know(), wash: { ...c.wash!, held: { at, by: id } } }, at, 'Washing machine', title);
+    case 'water': {
+      const until = c.pump?.zones[trouble.target];
+      const next = noted({ ...c, troubles: know(until ? minutesBetween(at, until) : undefined) }, at, 'Field watch', title);
+      return pumpEnds(next, at, 'Field watch', layout, [trouble.target]);
+    }
+    default:
+      return marked(noted({ ...settled(c, at, layout), troubles: know() }, at, 'Field watch', title), layout);
+  }
+}
+
+/** Someone repaired it, so what had to wait goes on where it stopped. */
+function repaired(c: Controls, id: string, at: string, who: string, layout: SiteLayout): Controls {
+  const trouble = c.troubles.find((t) => t.id === id);
+  if (!trouble) return c;
+  const { kind, target, rest } = trouble;
+  const sort = sortOf(trouble);
+  let next: Controls = { ...settled(c, at, layout), troubles: c.troubles.filter((t) => t !== trouble) };
+  next = noted(next, at, who, `${KINDS[kind].fixed}: ${inText(targetName(trouble, layout))}`);
+  if (sort === 'sensor') next = { ...next, got: { ...next.got, [target]: at } };
+  if (sort === 'wash' && next.wash?.held?.by === id) {
+    const { held: since, ...wash } = next.wash;
+    const moved = (iso: string) => new Date(Date.parse(iso) + Date.parse(at) - Date.parse(since!.at)).toISOString();
+    next = noted({ ...next, wash: { ...wash, from: moved(wash.from), until: moved(wash.until) } }, at, 'Washing machine', 'Washing goes on where it stopped');
+  }
+  if (sort === 'water' && rest) next = pumpStarts(next, at, rest, 'Field watch', layout, [target]);
+  return marked(next, layout);
+}
+
+/** What the sensors, the cameras or the washing machine will notice next. */
+export function nextFound(c: Controls, layout: SiteLayout): { at: string; id: string } | null {
+  const hit = washHit(c);
+  const list = c.troubles.flatMap((t) => {
+    const at = t.found ? null : noticedAt(t, c, layout);
+    return at ? [{ at, id: t.id }] : [];
+  });
+  if (hit) list.push({ at: hit.at, id: hit.trouble.id });
+  // Nothing is noticed before the last moment that is written down.
+  const [first] = list.map((x) => (x.at < c.readings.at ? { ...x, at: c.readings.at } : x)).sort((a, b) => a.at.localeCompare(b.at));
+  return first ?? null;
+}
+
 /** Water, washing and the siren that ran out of time, in the order they did. */
 function due(c: Controls, now: string, layout: SiteLayout): Controls {
   let next = c;
   for (;;) {
-    const ends = [
+    const seen = nextFound(next, layout);
+    const ends: { at: string; zone: string | null; id?: string }[] = [
+      ...(seen ? [{ ...seen, zone: null }] : []),
       ...Object.entries(next.pump?.zones ?? {}).map(([zone, at]) => ({ at, zone })),
-      ...(next.wash ? [{ at: next.wash.until, zone: null }] : []),
+      ...(next.wash && !next.wash.held ? [{ at: next.wash.until, zone: null }] : []),
     ].filter((e) => e.at <= now).sort((a, b) => a.at.localeCompare(b.at));
     const [first] = ends;
     if (!first) break;
-    next = first.zone === null
+    if (first.id) next = found(next, first.id, first.at, layout);
+    else next = first.zone === null
       ? washEnds(next, first.at, 'Timer', layout)
       : pumpEnds(next, first.at, 'Timer', layout, [first.zone], ', the time that was set');
   }
@@ -210,7 +284,7 @@ function washDue(c: Controls, at: string, layout: SiteLayout, forecast: Forecast
   const { date } = siteClock(at, layout.site.timeZone);
   if (c.autoWash === 'off' || c.timesPaused || washBlock(c) || !layout.rows.length) return c;
   if (c.autoWash === 'days' ? !c.washDays.includes(weekday(date)) : dustMean(c, layout, at) < c.washFrom) return c;
-  if (c.sensorsOff.includes(OWN_SENSORS.dust) && c.autoWash === 'dust') return c;
+  if (unheard(c, OWN_SENSORS.dust) && c.autoWash === 'dust') return c;
   const rain = forecast && rainOn(forecast, date);
   if (rain !== null && rain >= RAIN_WASHES) return noted(c, at, 'Timer', 'Washing skipped: rain is coming', 'wash rain');
   return washStarts(c, at, 'Timer', layout);
@@ -255,7 +329,7 @@ export function caughtUp(controls: Controls, now: string, layout: SiteLayout, fo
 export function senseNow(what: Rule['what'], c: Controls, now: string, layout: SiteLayout, forecast: Forecast | null): number | null {
   const { site } = layout;
   const { date, minutes } = siteClock(now, site.timeZone);
-  const off = (id: string) => c.sensorsOff.includes(id);
+  const off = (id: string) => unheard(c, id);
   switch (what) {
     case 'wind': return forecast && gustNow(forecast, now, site.timeZone);
     case 'rain': return forecast && rainOn(forecast, date);
@@ -268,8 +342,8 @@ export function senseNow(what: Rule['what'], c: Controls, now: string, layout: S
       const values = Object.entries(soilsAt(c, layout, now)).filter(([id]) => seen.includes(id)).map(([, v]) => v);
       return values.length ? Math.min(...values) : null;
     }
-    case 'level': return off(OWN_SENSORS.level) ? null : c.readings.level;
-    case 'salt': return off(OWN_SENSORS.salt) ? null : c.readings.salt;
+    case 'level': return off(OWN_SENSORS.level) ? null : levelSaid(c);
+    case 'salt': return off(OWN_SENSORS.salt) ? null : saltSaid(c);
     case 'dust': return off(OWN_SENSORS.dust) || !layout.rows.length ? null : dustMean(c, layout, now);
     default: return null;
   }
@@ -410,6 +484,7 @@ const SETTINGS: Record<keyof Settings, ((v: never) => string) | null> = {
   watch: onOff('Entry camera'),
   fieldCam: onOff('Field camera'),
   pumpCam: onOff('Pump camera'),
+  follow: onOff('Cameras following the work'),
   trapLimit: (v: number) => `Trap warning set to ${v} insects a day`,
   name: null,
 };
@@ -483,7 +558,7 @@ function carried(c: Controls, command: Command, now: string, layout: SiteLayout)
       return marked(noted({ ...c, sensorsOff, got }, now, who, text), layout);
     }
     case 'pull': {
-      const list = sensorsOf(layout).filter((s) => command.ids.includes(s.id) && s.works && !c.sensorsOff.includes(s.id));
+      const list = sensorsOf(layout).filter((s) => command.ids.includes(s.id) && s.works && !unheard(c, s.id));
       const got = { ...c.got, ...Object.fromEntries(list.map((s) => [s.id, now])) };
       return marked({ ...c, got }, layout);
     }
@@ -538,9 +613,9 @@ function carried(c: Controls, command: Command, now: string, layout: SiteLayout)
       return noted({ ...c, counts }, now, who, text, `count ${command.date}`);
     }
     case 'visit': {
-      const { kind } = command;
-      const visit: Visit = { id: newId(), at: now, kind, seen: false };
-      const what = kind === 'person' ? 'A person' : 'An animal';
+      const { kind, animal } = command;
+      const visit: Visit = { id: newId(), at: now, kind, ...(animal && { animal }), seen: false };
+      const what = kind === 'person' ? 'A person' : animal ? `A ${animal}` : 'An animal';
       let next = noted({ ...c, visits: [visit, ...c.visits].slice(0, 30) }, now, 'Entry camera (test)', `${what} came in`);
       if (kind === 'animal' && c.sirenAuto) next = sounded(next, now, 'Entry camera (test)');
       for (const rule of c.rules) {
@@ -548,6 +623,21 @@ function carried(c: Controls, command: Command, now: string, layout: SiteLayout)
       }
       return next;
     }
+    case 'trouble': {
+      const { kind, target, spot = 0.5 } = command;
+      const { sort, label } = KINDS[kind];
+      const there = sort === 'sensor' ? sensorsOf(layout).some((s) => s.id === target && s.works)
+        : sort === 'water' ? layout.zones.some((z) => z.id === target) : layout.rows.some((r) => r.id === target);
+      const same = c.troubles.some((t) => t.target === target && sortOf(t) === sort);
+      if (!there || same || c.troubles.length >= MOST_TROUBLES) return c;
+      const trouble: Trouble = { id: newId(), kind, target, spot, at: now, found: null };
+      const next = sort === 'wash' ? c : movedTo(c, now, layout);
+      return marked(noted({ ...next, troubles: [...c.troubles, trouble] }, now, who, `Test: ${label.toLowerCase()} at ${inText(targetName(trouble, layout))}`), layout);
+    }
+    case 'fixed':
+      return repaired(c, command.id, now, who, layout);
+    case 'cams':
+      return noted({ ...c, cams: command.cams?.slice(0, MOST_CAMS) ?? null }, now, who, command.cams ? 'Cameras moved' : 'Cameras put in the best places', 'cams');
     case 'seen':
       return { ...c, visits: c.visits.map((v) => (v.seen ? v : { ...v, seen: true })) };
   }

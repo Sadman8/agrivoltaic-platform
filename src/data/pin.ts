@@ -52,7 +52,7 @@ export async function pinFits(pin: string): Promise<boolean> {
 }
 
 /** What a worker may do without the PIN. The emergency stop never asks. */
-const WORKER: Command['do'][] = ['stop', 'pump', 'valve', 'wash', 'pull', 'count', 'visit', 'seen', 'pretend', 'siren'];
+const WORKER: Command['do'][] = ['stop', 'pump', 'valve', 'wash', 'pull', 'trouble', 'fixed', 'count', 'visit', 'seen', 'pretend', 'siren'];
 const WORKER_SETS = ['name', 'lights'];
 
 export const needsOwner = (command: Command): boolean =>
