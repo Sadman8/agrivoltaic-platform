@@ -24,9 +24,10 @@ function Figure(props: { label: string; value: string; unit: string; note: strin
 export function DashboardHUD() {
   const t = usePlatformStore((s) => s.telemetry);
   const layout = usePlatformStore((s) => s.layout);
+  const off = usePlatformStore((s) => s.running.off.length);
   if (!t) return null;
   const installedKw = Math.round(layout.rows.reduce((sum, r) => sum + r.ratedKw, 0));
-  const growing = layout.zones.filter((z) => t.zones[z.id].growth.standing);
+  const growing = layout.zones.map((z) => t.zones[z.id]).filter((r) => r?.growth.standing).map((r) => r.now);
   const dry = growing.filter((z) => t.zones[z.id].moisturePct < z.moistureRange[0]).length;
   const today = dayNumber(siteClock(t.time, layout.site.timeZone).date);
   const dark = growing.filter((z) => concernFor(z.plant, seasonOn(z, today, spotOf(layout, z))) === 'dark').length;
@@ -37,7 +38,8 @@ export function DashboardHUD() {
         label="Solar power"
         value={Math.round(t.powerKw).toLocaleString('en')}
         unit="kW"
-        note={`of ${installedKw.toLocaleString('en')} kW`}
+        note={!off ? `of ${installedKw.toLocaleString('en')} kW` : off >= layout.rows.length ? 'Turned off' : `${off} ${off === 1 ? 'row' : 'rows'} off`}
+        warn={off > 0}
       />
       <Figure
         label="Soil moisture"

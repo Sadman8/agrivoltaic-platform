@@ -55,7 +55,7 @@ export function CompareTool() {
     ...under.map((c) => ({
       label: c.zone.crop,
       of: ({ r }: (typeof both)[number]) => {
-        const it = r.crops.find((o) => o.zone.id === c.zone.id);
+        const it = r.crops.find((o) => o.id === c.id);
         return it && it.openHarvest > 0 ? formatShare(it.harvest / it.openHarvest) : 'No harvest';
       },
     })),
@@ -119,10 +119,10 @@ export function CompareTool() {
               </tr>
             </thead>
             <tbody>
-              {lines.map(({ label, of }) => {
+              {lines.map(({ label, of }, n) => {
                 const [a, b] = both.map(of);
                 return (
-                  <tr key={label} className="border-t border-line">
+                  <tr key={n} className="border-t border-line">
                     <th className="py-1.5 pr-1 text-left font-normal text-slate">{label}</th>
                     {[a, b].map((text, i) => (
                       <td

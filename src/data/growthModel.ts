@@ -2,6 +2,7 @@ import type { CropKind, CropZone, ZoneGrowth } from '../types/platform';
 import { lightOn, openLightOn, type Spot } from './cropLight';
 import { CROPS } from './crops';
 import { SHADE_GROUP, shadeResponse } from './shadeResponse';
+import { turnsOf } from './turns';
 import { meanTemperature, nightTemperature } from './weather';
 
 /**
@@ -172,23 +173,93 @@ export function bestPlanting(kind: CropKind, spot: Spot): string {
   return best;
 }
 
-/** The season a crop is in on one day: the one that began on its latest planting date. */
-export function seasonOn(
-  zone: Pick<CropZone, 'plant' | 'planted'>,
-  day: number,
-  spot: Spot,
-): Season {
+/** Days to clear the beds and get them ready for the next crop. */
+export const TURNOVER = 7;
+
+export interface CropPlan {
+  /** Planting day of each crop, as "05-01". */
+  days: string[];
+  /** How many of the crops there is time for. */
+  fits: number;
+}
+
+/**
+ * Planting days for crops that follow each other in the same beds, so that their harvests add up to
+ * the most. A chosen first day stays as it is. When the year is too short, the last crops go.
+ */
+export function planCrops(kinds: CropKind[], spot: Spot, first?: string): CropPlan {
+  if (kinds.length === 1) return { days: [first ?? bestPlanting(kinds[0], spot)], fits: 1 };
+  const key = `plan ${kinds} ${first ?? ''}`;
+  const known = spot.notes.get(key) as CropPlan | undefined;
+  if (known) return known;
+  const start = yearlyDay('01-01', 2026);
+  const options = (kind: CropKind, dates: string[]) =>
+    dates.map((date) => {
+      const season = growSeason(kind, spot, yearlyDay(date, 2026));
+      const cold = concernFor(kind, season) === 'cold' ? 0.5 : 0;
+      const days = season.end - season.planted;
+      return { date, at: season.planted - start, days, score: harvestOf(season) - cold - days * DAY_IN_BEDS };
+    });
+  const lists = kinds.map((kind, i) => options(kind, i === 0 && first ? [first] : PLANTING_DATES));
+  let best: { days: string[]; score: number } | null = null;
+  // Goes through the crops in order; `free` is the day the beds are ready again, `last` when the year is over.
+  const go = (i: number, free: number, last: number, days: string[], score: number) => {
+    if (i === kinds.length) {
+      if (!best || score > best.score) best = { days, score };
+      return;
+    }
+    for (const o of lists[i]) {
+      if (i > 0 && o.score <= 0) continue;
+      const from = i === 0 ? o.at : o.at + Math.ceil(Math.max(0, free - o.at) / 365) * 365;
+      const end = i === 0 ? from + 365 : last;
+      if (from + o.days + TURNOVER > end) continue;
+      go(i + 1, from + o.days + TURNOVER, end, [...days, o.date], score + o.score);
+    }
+  };
+  go(0, 0, 0, [], 0);
+  const found = best as { days: string[] } | null;
+  const plan = found
+    ? { days: found.days, fits: kinds.length }
+    : planCrops(kinds.slice(0, -1), spot, first);
+  spot.notes.set(key, plan);
+  return plan;
+}
+
+const plantedBefore = (monthDay: string, day: number): number => {
   const year = new Date(day * DAY_MS).getUTCFullYear();
-  const thisYear = yearlyDay(zone.planted, year);
-  const planted = thisYear > day ? yearlyDay(zone.planted, year - 1) : thisYear;
-  return growSeason(zone.plant, spot, planted);
+  const thisYear = yearlyDay(monthDay, year);
+  return thisYear > day ? yearlyDay(monthDay, year - 1) : thisYear;
+};
+
+/** The crop that has its turn in the beds on one day: the one that was planted last. */
+export function zoneOn(zone: CropZone, day: number): CropZone {
+  const turns = turnsOf(zone);
+  if (turns.length === 1) return turns[0];
+  return turns.reduce((a, b) => (plantedBefore(b.planted, day) > plantedBefore(a.planted, day) ? b : a));
+}
+
+/** The next day on which something is planted in these beds, and what. */
+export function nextPlanting(zone: CropZone, day: number): { day: number; crop: string } {
+  const list = turnsOf(zone).map((t) => {
+    const year = new Date(day * DAY_MS).getUTCFullYear();
+    const thisYear = yearlyDay(t.planted, year);
+    return { day: thisYear > day ? thisYear : yearlyDay(t.planted, year + 1), crop: t.crop };
+  });
+  return list.reduce((a, b) => (b.day < a.day ? b : a));
+}
+
+/** The season the beds are in on one day: the one that began on the latest planting date. */
+export function seasonOn(zone: CropZone, day: number, spot: Spot): Season {
+  const now = zoneOn(zone, day);
+  return growSeason(now.plant, spot, plantedBefore(now.planted, day));
 }
 
 const BARE_NDVI = 0.15;
 
 /** How a crop stands on one day, for the readings and the drawings. */
-export function growthOn(zone: CropZone, date: string, spot: Spot): ZoneGrowth {
+export function growthOn(beds: CropZone, date: string, spot: Spot): ZoneGrowth {
   const today = dayNumber(date);
+  const zone = zoneOn(beds, today);
   const season = seasonOn(zone, today, spot);
   const facts = CROPS[zone.plant];
   const day = today - season.planted;

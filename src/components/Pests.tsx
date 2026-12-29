@@ -6,14 +6,15 @@ import { spotOf } from '../data/cropLight';
 import { CROPS } from '../data/crops';
 import { addToDiary, KINDS, readDiary, removeFromDiary, smaller, type DiaryEntry, type Kind } from '../data/diary';
 import { daysOf } from '../data/forecast';
-import { dateOf, dayNumber, growthOn } from '../data/growthModel';
+import { dateOf, dayNumber, growthOn, zoneOn } from '../data/growthModel';
+import { allTurns } from '../data/turns';
 import { RISK_NAMES, threatsFor, withoutRule, type Risk } from '../data/pestRisk';
 import { hash01 } from '../data/weather';
 import { siteClock } from '../geo/sunPosition';
 import { send, useControls, useControlStore, useForecast } from '../store/useControlStore';
 import { usePlatformStore } from '../store/usePlatformStore';
 import type { CropKind, GroundPoint, SiteLayout } from '../types/platform';
-import { ForecastButton, NumberBox, Switch, whenAt } from './Control';
+import { ForecastButton, NumberBox, Switch, whenAt } from './ControlParts';
 import { FieldPlan } from './FieldPlan';
 import { PageFrame, Section, TestMode } from './PageFrame';
 import { Choices, inputBox, mainButton, quietButton } from './Readings';
@@ -26,8 +27,8 @@ const RISK_LOOKS: Record<Risk, string> = {
 
 function WeatherRisk({ layout, today }: { layout: SiteLayout; today: string }) {
   const forecast = useForecast();
-  const crops = [...new Set(layout.zones.map((z) => z.plant))];
-  const growing = new Set<CropKind>(layout.zones.filter((z) => growthOn(z, today, spotOf(layout, z)).standing).map((z) => z.plant));
+  const crops = [...new Set(allTurns(layout.zones).map((z) => z.plant))];
+  const growing = new Set<CropKind>(layout.zones.map((z) => zoneOn(z, dayNumber(today))).filter((z) => growthOn(z, today, spotOf(layout, z)).standing).map((z) => z.plant));
   if (!forecast) {
     return (
       <Section title="Weather risk">

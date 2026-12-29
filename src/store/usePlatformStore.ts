@@ -1,8 +1,9 @@
 import { create } from 'zustand';
-import { readControls } from '../data/control';
-import { designOf } from '../data/design';
+import { newControls, runningOf } from '../data/control';
+import { readControls } from '../data/controlKeep';
+import { designOf, laterCropsOf } from '../data/design';
 import { fetchClimate, knownClimate } from '../data/realWeather';
-import { fetchSurroundings, knownSurroundings } from '../data/surroundings';
+import { fetchSurroundings, forgetSurroundings, knownSurroundings } from '../data/surroundings';
 import {
   readDesigns,
   readFields,
@@ -20,15 +21,18 @@ import { frameAt } from '../data/telemetrySocket';
 import { siteClock, siteTimeToIso } from '../geo/sunPosition';
 import { openingView, viewLink } from '../maps/layerSync';
 import type {
+  CropKind,
   CropTint,
   Design,
   EntityType,
   FieldSettings,
   FieldSpec,
   LayerVisibility,
+  PanelChoice,
   Prices,
   Real,
   RowSetup,
+  Running,
   SavedDesign,
   SelectedEntity,
   SiteLayout,
@@ -36,11 +40,11 @@ import type {
   ViewMode,
 } from '../types/platform';
 
-export type Tool = 'earth' | 'control' | 'pests' | 'layout' | 'money' | 'compare' | 'report' | 'research';
+export type Tool = Page | 'layout' | 'money' | 'compare' | 'crops' | 'parts';
 
 /** These open as a whole page instead of beside the field. */
-export type Page = 'earth' | 'control' | 'pests' | 'report' | 'research';
-const PAGES: readonly string[] = ['earth', 'control', 'pests', 'report', 'research'] satisfies Page[];
+export type Page = 'earth' | 'control' | 'pests' | 'water' | 'power' | 'work' | 'offer' | 'customers' | 'report' | 'research';
+const PAGES: readonly string[] = ['earth', 'control', 'pests', 'water', 'power', 'work', 'offer', 'customers', 'report', 'research'] satisfies Page[];
 export const isPage = (tool: Tool | null): tool is Page => tool !== null && PAGES.includes(tool);
 
 export interface PlatformState {
@@ -70,8 +74,8 @@ export interface PlatformState {
   timeline: 'day' | 'season';
   playing: boolean;
   selectedEntity: SelectedEntity;
-  /** Angle that all panels are held at from the control panel; null while they follow the sun. */
-  hold: number | null;
+  /** What the control panel does to the open field. */
+  running: Running;
   /** Why the last move or change of a row was not possible. */
   rowProblem: string | null;
   tool: Tool | null;
@@ -88,11 +92,15 @@ export interface PlatformState {
   setPlaying: (playing: boolean) => void;
   /** Moves the planting day of a crop, given as "05-01". Empty text means the best day here. */
   setPlantingDay: (planting: number, monthDay: string) => void;
+  /** Sets the crops that follow in the same beds in the same year. */
+  setLaterCrops: (planting: number, crops: CropKind[]) => void;
   /**
    * Puts other rows in the field; null puts back the even lines it started with. Quick changes
    * with the same key, such as dragging a slider, are undone in one go.
    */
   setRows: (rows: RowSetup[] | null, key?: string) => void;
+  /** Puts other panels on every row; nothing means the usual ones. */
+  setPanel: (panel: PanelChoice | undefined, key?: string) => void;
   setRowProblem: (problem: string | null) => void;
   undo: () => void;
   redo: () => void;
@@ -103,10 +111,12 @@ export interface PlatformState {
   /** Gets the real map around the open field, unless it is there already or not wanted. */
   loadSurroundings: () => Promise<void>;
   setRealPlace: (on: boolean) => void;
+  /** Draws up the houses around the field again after someone counted their floors. */
+  recountFloors: () => void;
   /** Without prices the examples count again. */
   setPrices: (prices?: Prices) => void;
   selectEntity: (type: EntityType, id: string, panel?: number) => void;
-  setHold: (hold: number | null) => void;
+  setRunning: (running: Running) => void;
   clearSelection: () => void;
   openTool: (tool: Tool | null) => void;
   setWalking: (walking: boolean) => void;
@@ -155,6 +165,12 @@ const kept: Kept = {
 const firstLayout = open(readOpenField() ?? DEMO_ID, kept);
 viewLink.current = openingView(firstLayout);
 
+/** What the control panel left running in a field. */
+function runningIn(layout: SiteLayout): Running {
+  const now = new Date().toISOString();
+  return runningOf(readControls()[layout.site.id] ?? newControls(layout, now), layout, now);
+}
+
 /** Everything that changes when another field is opened. The clock keeps its local time. */
 function entering(s: PlatformState, id: string, fields: FieldSpec[]): Partial<PlatformState> {
   const layout = open(id, { ...s, fields });
@@ -162,10 +178,10 @@ function entering(s: PlatformState, id: string, fields: FieldSpec[]): Partial<Pl
   const activeDateTime = siteTimeToIso(date, minutes, layout.site.timeZone);
   viewLink.current = openingView(layout);
   writeOpenField(layout.site.id);
-  const hold = readControls()[layout.site.id]?.hold ?? null;
+  const running = runningIn(layout);
   return {
     layout,
-    hold,
+    running,
     fields,
     activeDateTime,
     revision: s.revision + 1,
@@ -177,15 +193,15 @@ function entering(s: PlatformState, id: string, fields: FieldSpec[]): Partial<Pl
     surroundings: 'idle',
     rowProblem: null,
     selectedEntity: NOTHING,
-    telemetry: frameAt(activeDateTime, layout, 0, hold),
+    telemetry: frameAt(activeDateTime, layout, 0, running),
   };
 }
 
 /** What the open field's own design is now; parts that were never changed are left out. */
 function designNow(s: PlatformState): Design {
   const spec = s.fields.find((f) => f.id === s.layout.site.id);
-  const { rows, plantingDays } = spec ?? s.sampleDesigns[s.layout.site.id] ?? {};
-  return { rows, plantingDays };
+  const { rows, plantingDays, laterCrops, panel } = spec ?? s.sampleDesigns[s.layout.site.id] ?? {};
+  return { rows, plantingDays, laterCrops, panel };
 }
 
 /** True once the rows are no longer the even lines the field started with. */
@@ -206,14 +222,18 @@ function redesigned(s: PlatformState, design: Design): Partial<PlatformState> {
   const layout = layoutFor(id, fields, sampleDesigns, realOf(id, s));
   const { type, id: chosen } = s.selectedEntity;
   const gone = type === 'panel' && !layout.rows.some((r) => r.id === chosen);
+  // Other crops need other plants, and other panels other models, so the views start again with them.
+  const looks = (l: SiteLayout) => JSON.stringify([laterCropsOf(l), l.tracker.width, l.tracker.through]);
+  const replanted = looks(layout) !== looks(s.layout);
   return {
+    ...(replanted && { revision: s.revision + 1 }),
     fields,
     sampleDesigns,
     layout,
     notSaved: !saved,
     rowProblem: null,
     selectedEntity: gone ? NOTHING : s.selectedEntity,
-    telemetry: frameAt(s.activeDateTime, layout, 0, s.hold),
+    telemetry: frameAt(s.activeDateTime, layout, 0, s.running),
   };
 }
 
@@ -242,7 +262,7 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
   const afresh = (s: PlatformState): Partial<PlatformState> => {
     const { id } = s.layout.site;
     const layout = layoutFor(id, s.fields, s.sampleDesigns, realOf(id, s));
-    return { layout, telemetry: frameAt(s.activeDateTime, layout, 0, s.hold) };
+    return { layout, telemetry: frameAt(s.activeDateTime, layout, 0, s.running) };
   };
 
   return {
@@ -261,7 +281,7 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
     timeline: 'day',
     playing: false,
     selectedEntity: NOTHING,
-    hold: readControls()[firstLayout.site.id]?.hold ?? null,
+    running: runningIn(firstLayout),
     rowProblem: null,
     tool: null,
     walking: false,
@@ -286,8 +306,15 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
         plantingDays[planting] = monthDay;
         return changing(s, { ...designNow(s), plantingDays });
       }),
+    setLaterCrops: (planting, crops) =>
+      set((s) => {
+        const laterCrops = laterCropsOf(s.layout);
+        laterCrops[planting] = crops;
+        return changing(s, { ...designNow(s), laterCrops });
+      }),
     setRows: (rows, key) =>
       set((s) => changing(s, { ...designNow(s), rows: rows ?? undefined }, key)),
+    setPanel: (panel, key) => set((s) => changing(s, { ...designNow(s), panel }, key)),
     setRowProblem: (rowProblem) => {
       if (get().rowProblem !== rowProblem) set({ rowProblem });
     },
@@ -375,10 +402,16 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
       if (get().surroundings === 'failed') set({ surroundings: 'idle' });
       void get().loadSurroundings();
     },
+    recountFloors: () => {
+      forgetSurroundings();
+      set((s) => (s.layout.site.around ? afresh(s) : {}));
+      if (get().surroundings === 'failed') set({ surroundings: 'idle' });
+      void get().loadSurroundings();
+    },
     setPrices: (prices) => set((s) => setting(s, { prices })),
     selectEntity: (type, id, panel) =>
       set({ selectedEntity: { type, id, panel }, rowProblem: null, tool: null }),
-    setHold: (hold) => set({ hold }),
+    setRunning: (running) => running.key !== get().running.key && set({ running }),
     clearSelection: () => set({ selectedEntity: NOTHING, rowProblem: null }),
     openTool: (tool) => set({ tool }),
     setWalking: (walking) => set({ walking }),

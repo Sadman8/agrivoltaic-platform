@@ -9,7 +9,7 @@ export const LIMITS = {
   /** Corners of a field drawn on the map. */
   corners: [3, 40],
   /** Square metres of a drawn field. */
-  area: [2500, 25_000],
+  area: [1000, 25_000],
   /** Longest side of the rectangle around a drawn field, in metres. */
   acrossMax: 240,
   downMax: 200,

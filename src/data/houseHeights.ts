@@ -1,5 +1,7 @@
 import type { LngLat } from '../types/platform';
+import { floorsAt } from './houseFloors';
 import type { MapHouse, Position } from './mapTiles';
+import { squaresOf } from './squareFiles';
 
 /**
  * How tall houses in Bangladesh are. The map knows this for very few of them, so the rest comes
@@ -12,65 +14,23 @@ export const HEIGHT_SOURCE = {
   url: 'https://sites.research.google/gr/open-buildings/temporal',
 };
 
-/** Must match the files: south-west corner, size of a square in degrees, squares along one file. */
-const WEST = 88;
-const SOUTH = 20.5;
-const STEP = 0.00125;
-const SIDE = 400;
-const COLUMNS = 10;
-const ROWS = 13;
-
-const files = new Map<string, Promise<Uint8Array | null>>();
-
-function fileAt(i: number, j: number): Promise<Uint8Array | null> {
-  if (i < 0 || j < 0 || i >= COLUMNS || j >= ROWS) return Promise.resolve(null);
-  const key = `${i}-${j}`;
-  let file = files.get(key);
-  if (!file) {
-    file = (async () => {
-      const reply = await fetch(`${import.meta.env.BASE_URL}heights/${key}.bin`);
-      if (!reply.ok || !reply.body) return null;
-      const open = reply.body.pipeThrough(new DecompressionStream('gzip'));
-      const bytes = new Uint8Array(await new Response(open).arrayBuffer());
-      return bytes.length === SIDE * SIDE ? bytes : null;
-    })().catch(() => null);
-    files.set(key, file);
-  }
-  return file;
-}
-
 /** Looks up the usual height of houses at a place, in metres; null where nothing is known. */
 export async function heightsBetween(
   southWest: LngLat,
   northEast: LngLat,
 ): Promise<(at: Position) => number | null> {
-  const cell = (v: number, from: number) => Math.floor((v - from) / STEP);
-  const [i0, i1] = [southWest.lng, northEast.lng].map((v) => Math.floor(cell(v, WEST) / SIDE));
-  const [j0, j1] = [southWest.lat, northEast.lat].map((v) => Math.floor(cell(v, SOUTH) / SIDE));
-  const known = new Map<string, Uint8Array>();
-  const loads: Promise<void>[] = [];
-  for (let i = i0; i <= i1; i++) {
-    for (let j = j0; j <= j1; j++) {
-      loads.push(fileAt(i, j).then((f) => void (f && known.set(`${i}-${j}`, f))));
-    }
-  }
-  await Promise.all(loads);
-  const read = (x: number, y: number): number => {
-    const file = known.get(`${Math.floor(x / SIDE)}-${Math.floor(y / SIDE)}`);
-    return file ? file[(y % SIDE) * SIDE + (x % SIDE)] / 2 : 0;
-  };
-  return ([lng, lat]) => {
-    const [x, y] = [cell(lng, WEST), cell(lat, SOUTH)];
-    const here = read(x, y);
-    if (here) return here;
+  const squares = await squaresOf('heights', southWest, northEast);
+  return (at) => {
+    const here = squares.read(at);
+    if (here) return here / 2;
     // A new house, or one that the pictures missed: go by the squares around it.
     let sum = 0;
     let n = 0;
     for (let dx = -1; dx <= 1; dx++) {
       for (let dy = -1; dy <= 1; dy++) {
-        const near = read(x + dx, y + dy);
+        const near = squares.read(at, dx, dy);
         if (near) {
-          sum += near;
+          sum += near / 2;
           n++;
         }
       }
@@ -91,10 +51,12 @@ export function luckOf([lng, lat]: Position): number {
 }
 
 /**
- * Height of one house. The estimate is an average of its surroundings, so houses vary a little
+ * Height of one house. Floors that someone counted come first, then the map. The estimate is an average of its surroundings, so houses vary a little
  * around it, and tall ones get whole floors.
  */
 export function heightOf(house: MapHouse, area: number, near: number | null): number {
+  const counted = floorsAt(house.ring[0]);
+  if (counted) return counted * FLOOR;
   if (house.height) return house.height;
   const usual = (near ?? USUAL) * (0.84 + 0.32 * luckOf(house.ring[0]));
   // Sheds stay low, also between tall houses.

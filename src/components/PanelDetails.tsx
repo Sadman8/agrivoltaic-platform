@@ -9,7 +9,6 @@ import {
   type PanelFault,
 } from '../data/panelHealth';
 import { panelNow, rowDay } from '../data/panelNow';
-import { MODULE_KW } from '../data/panels';
 import { isSample } from '../data/siteApi';
 import { groundToLngLat } from '../geo/projection';
 import { siteClock } from '../geo/sunPosition';
@@ -29,10 +28,11 @@ const LOOKS: Record<PanelFault, { fill: string; mark: string }> = {
 export function PanelGrid(props: {
   siteId: string;
   row: PanelRow;
+  washed?: boolean;
   chosen: number | null;
   onChoose: (panel: number) => void;
 }) {
-  const list = conditionsOf(props.siteId, props.row);
+  const list = conditionsOf(props.siteId, props.row, props.washed);
   const found = (['dirty', 'hot', 'off'] as const).filter((f) => list.some((p) => p.fault === f));
   const line = (side: 1 | 2) => (
     <div className="flex gap-px">
@@ -132,16 +132,19 @@ function cropBelow(layout: SiteLayout, x: number, z: number): string {
 /** Everything about one single panel. */
 export function PanelDetails({ row, panel, frame }: { row: PanelRow; panel: number; frame: TelemetryFrame }) {
   const layout = usePlatformStore((s) => s.layout);
-  const hold = usePlatformStore((s) => s.hold);
+  const running = usePlatformStore((s) => s.running);
   const selectEntity = usePlatformStore((s) => s.selectEntity);
   const { site } = layout;
-  const list = conditionsOf(site.id, row);
+  const washed = running.washed.includes(row.id);
+  const off = running.off.includes(row.id);
+  const wet = running.wet.includes(row.id);
+  const list = conditionsOf(site.id, row, washed);
   const n = Math.min(panel, row.moduleCount);
   const { fault, health } = list[n - 1];
-  const now = panelNow(frame.time, layout, hold, row.id, n);
+  const now = panelNow(frame.time, layout, running, row.id, n);
   const { date } = siteClock(frame.time, site.timeZone);
-  const today = rowDay(date, layout, hold)[row.id] * MODULE_KW * health;
-  const { dx, dz } = panelOffset(row, n);
+  const today = rowDay(date, layout, running)[row.id] * (row.ratedKw / row.moduleCount) * health * (off ? 0 : 1 - (running.dust[row.id] ?? 0));
+  const { dx, dz } = panelOffset(row, n, layout.tracker.width);
   const at = { x: row.center.x + dx, z: row.center.z + dz };
   const place = groundToLngLat(at, site.origin);
   const tilt = frame.rowTiltDeg[row.id] ?? 0;
@@ -150,14 +153,16 @@ export function PanelDetails({ row, panel, frame }: { row: PanelRow; panel: numb
   return (
     <>
       <PanelPicker count={row.moduleCount} value={n} onChange={choose} />
-      <PanelGrid siteId={site.id} row={row} chosen={n} onChoose={choose} />
+      <PanelGrid siteId={site.id} row={row} washed={washed} chosen={n} onChoose={choose} />
+      {off && <p className="text-alert">{wet ? 'This row is being washed, so it is off.' : 'This row is turned off on the Control page.'}</p>}
       <StatusLine status={fault === 'none' ? 'nominal' : fault === 'off' ? 'offline' : 'warning'}>
         {FAULT_ADVICE[fault]}
       </StatusLine>
       <Readings
         rows={[
-          ['Power now', `${Math.round(now.watts)} of ${MODULE_KW * 1000} W`],
+          ['Power now', `${Math.round(now.watts)} of ${Math.round((row.ratedKw / row.moduleCount) * 1000)} W`],
           ['Power this whole day', `${today.toFixed(2)} kWh`],
+          ['Dust on the glass', `${((running.dust[row.id] ?? 0) * 100).toFixed(1)}% less power`],
           ['Condition', `${Math.min(100, Math.round(health * 100))}% of a new panel`],
           ['Sunlight on the glass', `${Math.round(now.light)} W/m²`],
           ['Glass in the shade', `${Math.round(now.shade * 100)}%`],

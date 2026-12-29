@@ -1,15 +1,16 @@
 import { LocateFixed, X } from 'lucide-react';
 import { useEffect, useMemo } from 'react';
 import { lostToHouses, openSpot, spotOf } from '../data/cropLight';
+import { laterCropsOf } from '../data/design';
 import { adviceFor } from '../data/growthAdvice';
 import {
-  bestPlanting,
   dayNumber,
   formatDay,
   growSeason,
   harvestOf,
+  nextPlanting,
+  planCrops,
   seasonOn,
-  yearlyDay,
 } from '../data/growthModel';
 import { groundToLngLat } from '../geo/projection';
 import { dailyLight } from '../geo/shadeModel';
@@ -17,9 +18,10 @@ import { rectArea } from '../geo/shapes';
 import { siteClock } from '../geo/sunPosition';
 import { usePlatformStore } from '../store/usePlatformStore';
 import type { CropZone, PanelRow, SensorNode, Status, TelemetryFrame } from '../types/platform';
+import { LaterCrops } from './LaterCrops';
 import { PlantingSelect } from './PlantingSelect';
 import { PanelDetails } from './PanelDetails';
-import { Choices, inputBox, mainButton, Readings, StatusLine } from './Readings';
+import { Choices, inputBox, mainButton, quietButton, Readings, StatusLine } from './Readings';
 import { RowEditor } from './RowEditor';
 import { SeasonShape } from './SeasonShape';
 
@@ -60,15 +62,16 @@ function RangeBar(props: {
 }
 
 /** Where the crop is between planting and harvest, and whether it gets what it needs. */
-function Growth({ zone, frame, date }: { zone: CropZone; frame: TelemetryFrame; date: string }) {
+function Growth({ beds, zone, frame, date }: { beds: CropZone; zone: CropZone; frame: TelemetryFrame; date: string }) {
   const layout = useLayout();
-  const setPlantingDay = usePlatformStore((s) => s.setPlantingDay);
+  const { setPlantingDay, setLaterCrops } = usePlatformStore.getState();
+  const later = laterCropsOf(layout)[beds.planting] ?? [];
   const spot = spotOf(layout, zone);
   const { growth } = frame.zones[zone.id];
   const today = dayNumber(date);
   const season = seasonOn(zone, today, spot);
   const advice = adviceFor(zone, season, layout);
-  const nextPlanting = yearlyDay(zone.planted, new Date(season.planted * 86_400_000).getUTCFullYear() + 1);
+  const next = nextPlanting(beds, today);
   const span = season.end - season.planted;
   const at = Math.min(1, (today - season.planted + 0.5) / span);
   const open = harvestOf(growSeason(zone.plant, openSpot(spot), season.planted));
@@ -106,7 +109,7 @@ function Growth({ zone, frame, date }: { zone: CropZone; frame: TelemetryFrame; 
           </>
         ) : (
           <p className="mt-1 text-slate">
-            The beds are bare. The next planting day is {formatDay(nextPlanting)}.
+            The beds are bare. {next.crop} {next.crop.endsWith('s') ? 'come' : 'comes'} next, on {formatDay(next.day)}.
           </p>
         )}
       </div>
@@ -117,21 +120,23 @@ function Growth({ zone, frame, date }: { zone: CropZone; frame: TelemetryFrame; 
         />
       )}
       <label className="flex items-center justify-between gap-3">
-        <span className="shrink-0 text-slate">Plant on</span>
+        <span className="shrink-0 text-slate">{later.length ? `Plant ${beds.crop.toLowerCase()} on` : 'Plant on'}</span>
         <PlantingSelect
-          label={`Planting day for ${zone.crop.toLowerCase()}`}
-          value={zone.plantedAtBest ? '' : zone.planted}
-          best={bestPlanting(zone.plant, spot)}
-          onChange={(day) => setPlantingDay(zone.planting, day)}
+          label={`Planting day for ${beds.crop.toLowerCase()}`}
+          value={beds.plantedAtBest ? '' : beds.planted}
+          best={planCrops([beds.plant, ...(beds.later ?? []).map((l) => l.plant)], spot).days[0]}
+          onChange={(day) => setPlantingDay(beds.planting, day)}
           className={`min-w-0 px-2 py-1.5 ${inputBox}`}
         />
       </label>
+      <LaterCrops value={later} zone={beds} layout={layout} onChange={(crops) => setLaterCrops(beds.planting, crops)} />
     </>
   );
 }
 
-function ZoneDetails({ zone, frame }: { zone: CropZone; frame: TelemetryFrame }) {
+function ZoneDetails({ beds, frame }: { beds: CropZone; frame: TelemetryFrame }) {
   const layout = useLayout();
+  const zone = frame.zones[beds.id].now;
   const { date } = siteClock(frame.time, layout.site.timeZone);
   const light = useMemo(() => dailyLight(date, layout), [date, layout]);
   const reading = frame.zones[zone.id];
@@ -151,7 +156,7 @@ function ZoneDetails({ zone, frame }: { zone: CropZone; frame: TelemetryFrame })
 
   return (
     <>
-      <Growth zone={zone} frame={frame} date={date} />
+      <Growth beds={beds} zone={zone} frame={frame} date={date} />
       <hr className="border-line" />
       <StatusLine status={reading.status}>{water}</StatusLine>
       <RangeBar
@@ -188,6 +193,8 @@ function ZoneDetails({ zone, frame }: { zone: CropZone; frame: TelemetryFrame })
 function SensorDetails({ sensor, frame }: { sensor: SensorNode; frame: TelemetryFrame }) {
   const layout = useLayout();
   const reading = frame.sensors[sensor.id];
+  const off = usePlatformStore((s) => s.running.sensorsOff.includes(sensor.id));
+  const openTool = usePlatformStore((s) => s.openTool);
   const at = groundToLngLat(sensor.position, layout.site.origin);
   const message: Record<Status, string> = {
     nominal: 'Working normally.',
@@ -195,7 +202,7 @@ function SensorDetails({ sensor, frame }: { sensor: SensorNode; frame: Telemetry
     offline: 'Not sending readings. Its battery is empty, so replace it.',
   };
   const rows: [string, string][] = [];
-  if (sensor.online) {
+  if (sensor.online && !off) {
     rows.push(['Reading', reading.display]);
     if (sensor.kind === 'weather') rows.push(['Humidity', `${Math.round(frame.humidityPct)}%`]);
   }
@@ -203,8 +210,9 @@ function SensorDetails({ sensor, frame }: { sensor: SensorNode; frame: Telemetry
   rows.push(['Position', `${at.lat.toFixed(5)}, ${at.lng.toFixed(5)}`]);
   return (
     <>
-      <StatusLine status={reading.status}>{message[reading.status]}</StatusLine>
+      <StatusLine status={reading.status}>{off ? 'Turned off on the Control page.' : message[reading.status]}</StatusLine>
       <Readings rows={rows} />
+      <button type="button" onClick={() => openTool('control')} className={`w-full ${quietButton}`}>Open the Control page</button>
     </>
   );
 }
@@ -262,7 +270,7 @@ export function InspectorDrawer() {
       className="fixed inset-x-2 bottom-2 z-10 max-h-[58dvh] overflow-y-auto rounded-md border border-edge bg-paper shadow-panel md:absolute md:inset-x-auto md:top-3 md:right-26 md:bottom-auto md:z-auto md:max-h-[calc(100%-1.5rem)] md:w-80"
     >
       <header className="flex items-start justify-between gap-3 border-b border-line px-4 py-2.5">
-        <h2 className="mt-1 text-base leading-snug font-semibold">{item.name}</h2>
+        <h2 className="mt-1 text-base leading-snug font-semibold">{zone ? telemetry.zones[zone.id].now.name : item.name}</h2>
         <button
           type="button"
           onClick={clearSelection}
@@ -274,7 +282,7 @@ export function InspectorDrawer() {
       </header>
       <div className="space-y-3 px-4 pt-3 pb-4">
         {row && <RowDetails row={row} panel={selectedEntity.panel} frame={telemetry} />}
-        {zone && <ZoneDetails zone={zone} frame={telemetry} />}
+        {zone && <ZoneDetails beds={zone} frame={telemetry} />}
         {sensor && <SensorDetails sensor={sensor} frame={telemetry} />}
         <button
           type="button"

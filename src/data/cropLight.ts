@@ -117,7 +117,7 @@ function spotsOf(layout: SiteLayout): Map<string, Spot> {
   const { site, rows, zones, tracker } = layout;
   const { origin, climate, around } = site;
   const beds = zones.map((z) => z.strips.map((s) => `${s.minX},${s.maxX},${s.minZ},${s.maxZ}`).join('_'));
-  const key = `${placeKey(origin, climate)}|${around?.key ?? ''}|${rows.map(rowText).join(';')}|${beds.join(';')}`;
+  const key = `${placeKey(origin, climate)}|${around?.key ?? ''}|${tracker.width},${tracker.through}|${rows.map(rowText).join(';')}|${beds.join(';')}`;
   let spots = byContent.get(key);
   if (!spots) {
     spots = new Map();
@@ -149,13 +149,13 @@ function spotsOf(layout: SiteLayout): Map<string, Spot> {
         const hidden = hiddenShare(houses[k], sun);
         const open = opens[k];
         if (open) open[t] = hidden;
-        const below = shadedShare(zone.strips, sun, nearRows[k], nearAngles[k], width);
+        const below = shadedShare(zone.strips, sun, nearRows[k], nearAngles[k], tracker);
         shade[t] = 1 - (1 - below) * (1 - hidden);
       });
     });
     zones.forEach((zone, k) => {
       const besideHouses = meanSky(houses[k]);
-      const sky = meanSkyView(zone.strips, nearRows[k], width) * besideHouses;
+      const sky = meanSkyView(zone.strips, nearRows[k], tracker) * besideHouses;
       const place = { origin, climate, covered: 0 };
       const open: Spot | undefined = opens[k]
         ? { ...place, shade: opens[k], sky: besideHouses, notes: new Map() }
@@ -166,7 +166,7 @@ function spotsOf(layout: SiteLayout): Map<string, Spot> {
         climate,
         shade: shades[k],
         sky,
-        covered: coverage(zone, rows, width),
+        covered: coverage(zone, rows, width) * (1 - tracker.through),
         open,
         notes: new Map(),
       });

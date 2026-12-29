@@ -3,8 +3,12 @@ import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { BORDER_SOURCE, COUNTRY_BOX, type Bangladesh, type Box } from '../data/bangladesh';
-import { HEIGHT_SOURCE, heightOf, heightsBetween } from '../data/houseHeights';
+import { FLOOD_SOURCE } from '../data/floods';
+import { floorsAt, houseName } from '../data/houseFloors';
+import { FLOOR, HEIGHT_SOURCE, heightOf, heightsBetween } from '../data/houseHeights';
 import { mapSquare, squaresBetween, TILE_SERVICE, type MapHouse } from '../data/mapTiles';
+import { gridShapes } from '../data/powerGrid';
+import { cornersOf, fileAt, FILE_SIDE, filesBetween } from '../data/squareFiles';
 import { groundToLngLat, lngLatToGround, rectToRing } from '../geo/projection';
 import { areaOf } from '../geo/shapes';
 import type { GroundRect, LngLat, SiteLayout } from '../types/platform';
@@ -54,7 +58,7 @@ function countrySources({ border, districtLines, districts, upazilas }: Banglade
     country: {
       type: 'geojson',
       data: feature({ type: 'MultiPolygon', coordinates: border }),
-      attribution: `Borders ${link(BORDER_SOURCE)}, BBS. Heights ${link({ ...HEIGHT_SOURCE, name: 'Google' })}, estimated`,
+      attribution: `Borders ${link(BORDER_SOURCE)}, BBS. Heights ${link({ ...HEIGHT_SOURCE, name: 'Google' })}, estimated. Floods ${link(FLOOD_SOURCE)}`,
     },
     districtLines: { type: 'geojson', data: feature({ type: 'MultiLineString', coordinates: districtLines }) },
     countryPoint: { type: 'geojson', data: feature({ type: 'Point', coordinates: [90.3, 23.9] }) },
@@ -101,6 +105,10 @@ function buildStyle(country: Bangladesh): maplibregl.StyleSpecification {
       houses: { type: 'geojson', data: none },
       field: { type: 'geojson', data: none },
       panels: { type: 'geojson', data: none },
+      chosen: { type: 'geojson', data: none },
+      land: { type: 'geojson', data: none },
+      powerLines: { type: 'geojson', data: none },
+      stations: { type: 'geojson', data: none },
     },
     layers: [
       { id: 'land', type: 'background', paint: { 'background-color': '#24362f' } },
@@ -143,10 +151,36 @@ function buildStyle(country: Bangladesh): maplibregl.StyleSpecification {
       {
         id: 'houses', type: 'fill-extrusion', source: 'houses', minzoom: HOUSES_FROM - 0.4,
         paint: {
-          'fill-extrusion-color': ['interpolate', ['linear'], ['get', 'height'], 2, '#7f9299', 6, '#96a8ad', 20, '#c3cfd0', 45, '#eef2ee'],
+          'fill-extrusion-color': [
+            'case', ['get', 'counted'], '#d9bf86',
+            ['interpolate', ['linear'], ['get', 'height'], 2, '#7f9299', 6, '#96a8ad', 20, '#c3cfd0', 45, '#eef2ee'],
+          ],
           'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], HOUSES_FROM - 0.4, 0, HOUSES_FROM + 0.3, ['get', 'height']],
           'fill-extrusion-opacity': 0.94,
           'fill-extrusion-vertical-gradient': true,
+        },
+      },
+      {
+        id: 'chosen', type: 'fill-extrusion', source: 'chosen',
+        paint: { 'fill-extrusion-color': ACCENT, 'fill-extrusion-height': ['get', 'height'], 'fill-extrusion-opacity': 0.95 },
+      },
+      {
+        id: 'landGround', type: 'fill', source: 'land', filter: ['==', ['geometry-type'], 'Polygon'],
+        paint: { 'fill-color': '#e2b64c', 'fill-opacity': 0.3 },
+      },
+      { id: 'landLine', type: 'line', source: 'land', paint: { 'line-color': '#e2b64c', 'line-width': 2.5 } },
+      {
+        id: 'powerLines', type: 'line', source: 'powerLines',
+        paint: {
+          'line-color': ['step', ['get', 'kv'], '#e9d9a6', 100, '#f0b95a', 200, '#ff9d5c'],
+          'line-width': zoomed([6, 1], [12, 2], [18, 4]),
+        },
+      },
+      {
+        id: 'stations', type: 'circle', source: 'stations', minzoom: 7,
+        paint: {
+          'circle-radius': zoomed([7, 2], [14, 6], [18, 12]), 'circle-color': '#f0b95a',
+          'circle-stroke-color': '#0e141b', 'circle-stroke-width': 1.5,
         },
       },
       {
@@ -167,6 +201,11 @@ function buildStyle(country: Bangladesh): maplibregl.StyleSpecification {
         ...vector('streetNames', 'transportation_name'), type: 'symbol', minzoom: 14.5,
         layout: { 'symbol-placement': 'line', 'text-field': NAME, 'text-font': FONT, 'text-size': 11 },
         paint: { 'text-color': INK, 'text-halo-color': '#0e141b', 'text-halo-width': 1.4 },
+      },
+      {
+        id: 'stationNames', type: 'symbol', source: 'stations', minzoom: 11,
+        layout: { 'text-field': ['get', 'name'], 'text-font': FONT, 'text-size': 11, 'text-offset': [0, 1.2], 'text-anchor': 'top' },
+        paint: { 'text-color': '#ffd79a', 'text-halo-color': '#0e141b', 'text-halo-width': 1.4 },
       },
       {
         ...vector('villages', 'place'), type: 'symbol', minzoom: 11,
@@ -199,6 +238,25 @@ function buildStyle(country: Bangladesh): maplibregl.StyleSpecification {
   };
 }
 
+/** Blue where water came back, stronger for more years. The files start in the south, pictures in the north. */
+function floodPicture(values: Uint8Array): string {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = FILE_SIDE;
+  const brush = canvas.getContext('2d')!;
+  const picture = brush.createImageData(FILE_SIDE, FILE_SIDE);
+  for (let y = 0; y < FILE_SIDE; y++) {
+    for (let x = 0; x < FILE_SIDE; x++) {
+      const v = values[(FILE_SIDE - 1 - y) * FILE_SIDE + x];
+      if (!v) continue;
+      picture.data.set([72, 150, 255, 40 + Math.min(1, v / 22) * 165], (y * FILE_SIDE + x) * 4);
+    }
+  }
+  brush.putImageData(picture, 0, 0);
+  return canvas.toDataURL();
+}
+
+export const floorsIn = (height: number): number => Math.max(1, Math.round(height / FLOOR));
+
 export interface FieldPin {
   id: string;
   name: string;
@@ -206,7 +264,23 @@ export interface FieldPin {
   open: boolean;
 }
 
+/** A real house that someone clicked. */
+export interface HouseOnMap {
+  /** Its first corner; floors are kept under it. */
+  name: string;
+  at: LngLat;
+  height: number;
+  /** Floors that a person counted; undefined while the height is an estimate. */
+  counted?: number;
+  /** The map itself knows how tall it is. */
+  measured: boolean;
+}
+
 interface Events {
+  /** Someone clicked a house instead of open ground. */
+  onHouse: (house: HouseOnMap) => void;
+  /** The corners of the land that is being drawn. */
+  onLand: (corners: LngLat[]) => void;
   /** Someone clicked the ground, or let go of the field there. */
   onPlace: (at: LngLat) => void;
   /** The field is being dragged. */
@@ -227,6 +301,13 @@ export class EarthMap {
   private held: { from: LngLat; start: LngLat } | null = null;
   private shown: { layout: SiteLayout; at: LngLat } | null = null;
   private gone = false;
+  private houses = new Map<string, MapHouse & { tall: number }>();
+  private chosenHouse: string | null = null;
+  /** Corners of the land while someone draws it; null at all other times. */
+  private land: LngLat[] | null = null;
+  private corners: maplibregl.Marker[] = [];
+  private floods = new Set<string>();
+  private floodsOn = false;
 
   constructor(
     private readonly container: HTMLElement,
@@ -253,7 +334,10 @@ export class EarthMap {
       if (sourceId === 'photo') this.events.onPhotoProblem();
       else if (sourceId === 'world') this.events.onTrouble();
     });
-    map.on('moveend', () => void this.raiseHouses());
+    map.on('moveend', () => {
+      void this.raiseHouses();
+      void this.fillFloods();
+    });
     map.on('load', () => {
       if (!intro) this.showCountry(false);
       else this.turnThenLand();
@@ -420,6 +504,104 @@ export class EarthMap {
     });
   }
 
+  /** Lights up one house, or none. */
+  chooseHouse(name: string | null): void {
+    this.chosenHouse = name;
+    this.whenReady(() => {
+      const house = name ? this.houses.get(name) : undefined;
+      (this.map.getSource('chosen') as maplibregl.GeoJSONSource).setData(
+        house
+          ? feature({ type: 'Polygon', coordinates: [[...house.ring, house.ring[0]]] }, { height: house.tall + 0.4 })
+          : none,
+      );
+    });
+  }
+
+  /** Draws the houses again after someone counted floors. */
+  async redrawHouses(): Promise<void> {
+    this.housesAt = null;
+    await this.raiseHouses();
+  }
+
+  /** The land that is being drawn. While it is not null, every click adds a corner. */
+  setLand(land: LngLat[] | null): void {
+    if (land && !this.land && this.map.getPitch() > 5) this.map.easeTo({ pitch: 0, duration: 600 });
+    this.land = land;
+    const list = land ?? [];
+    this.whenReady(() => {
+      const line = list.map((c) => [c.lng, c.lat]);
+      (this.map.getSource('land') as maplibregl.GeoJSONSource).setData(
+        line.length > 2
+          ? feature({ type: 'Polygon', coordinates: [[...line, line[0]]] })
+          : line.length === 2 ? feature({ type: 'LineString', coordinates: line }) : none,
+      );
+    });
+    while (this.corners.length > list.length) this.corners.pop()!.remove();
+    list.forEach((c, i) => {
+      if (this.corners[i]) {
+        this.corners[i].setLngLat([c.lng, c.lat]);
+        return;
+      }
+      const el = document.createElement('div');
+      el.className = 'shape-corner';
+      el.setAttribute('aria-label', `Corner ${i + 1}`);
+      // A click on a corner is meant for that corner, not for a new one.
+      el.addEventListener('click', (e) => e.stopPropagation());
+      const marker = new maplibregl.Marker({ element: el, draggable: true }).setLngLat([c.lng, c.lat]).addTo(this.map);
+      marker.on('drag', () => {
+        const { lng, lat } = marker.getLngLat();
+        if (this.land) this.events.onLand(this.land.map((old, j) => (j === i ? { lng, lat } : old)));
+      });
+      this.corners.push(marker);
+    });
+  }
+
+  /** Shows where water came back in past years. */
+  setFloods(on: boolean): void {
+    this.floodsOn = on;
+    this.whenReady(() => {
+      for (const id of this.floods) this.map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
+      void this.fillFloods();
+    });
+  }
+
+  private async fillFloods(): Promise<void> {
+    if (!this.floodsOn || !this.map.getSource('field') || this.map.getZoom() < 5.5) return;
+    const b = this.map.getBounds();
+    const [sw, ne] = [b.getSouthWest(), b.getNorthEast()];
+    await Promise.all(filesBetween(sw, ne).map(async ([i, j]) => {
+      const id = `flood-${i}-${j}`;
+      if (this.floods.has(id)) return;
+      this.floods.add(id);
+      const values = await fileAt('water', i, j);
+      if (this.gone) return;
+      if (!values?.some((v) => v > 0)) {
+        this.floods.delete(id);
+        return;
+      }
+      this.map.addSource(id, {
+        type: 'image',
+        url: floodPicture(values),
+        coordinates: cornersOf(i, j),
+      });
+      this.map.addLayer({
+        id, type: 'raster', source: id,
+        layout: { visibility: this.floodsOn ? 'visible' : 'none' },
+        paint: { 'raster-resampling': 'nearest', 'raster-fade-duration': 0 },
+      }, 'districtLines');
+    }));
+  }
+
+  /** Shows the mapped power lines and substations. */
+  async setPower(on: boolean): Promise<void> {
+    const shapes = on ? await gridShapes() : { lines: none, stations: none };
+    if (this.gone) return;
+    this.whenReady(() => {
+      (this.map.getSource('powerLines') as maplibregl.GeoJSONSource).setData(shapes.lines);
+      (this.map.getSource('stations') as maplibregl.GeoJSONSource).setData(shapes.stations);
+    });
+  }
+
   destroy(): void {
     this.gone = true;
     this.stopTurning();
@@ -438,7 +620,11 @@ export class EarthMap {
       return { lng, lat };
     };
     const onField = (e: Pointed) =>
-      !!this.shown && !!map.getLayer('fieldGround') && map.queryRenderedFeatures(e.point, { layers: ['fieldGround', 'panels'] }).length > 0;
+      !this.land && !!this.shown && !!map.getLayer('fieldGround') && map.queryRenderedFeatures(e.point, { layers: ['fieldGround', 'panels'] }).length > 0;
+    const houseAt = (e: Pointed): string | null => {
+      if (this.land || !map.getLayer('houses') || map.getZoom() < HOUSES_FROM) return null;
+      return (map.queryRenderedFeatures(e.point, { layers: ['houses'] })[0]?.properties.name as string | undefined) ?? null;
+    };
     let moved = false;
     const grab = (e: Pointed) => {
       moved = false;
@@ -469,7 +655,7 @@ export class EarthMap {
     });
     map.on('mousemove', (e) => {
       if (this.held) pull(e);
-      else map.getCanvas().style.cursor = onField(e) ? 'grab' : 'crosshair';
+      else map.getCanvas().style.cursor = onField(e) ? 'grab' : houseAt(e) ? 'pointer' : 'crosshair';
     });
     map.on('touchmove', pull);
     map.on('mouseup', drop);
@@ -477,8 +663,24 @@ export class EarthMap {
     map.on('touchcancel', drop);
     map.on('click', (e) => {
       // Letting go of the field also counts as a click for the browser.
-      if (moved) moved = false;
-      else if (!onField(e)) this.events.onPlace(at(e));
+      if (moved) {
+        moved = false;
+        return;
+      }
+      if (this.land) {
+        this.events.onLand([...this.land, at(e)]);
+        return;
+      }
+      if (onField(e)) return;
+      const name = houseAt(e);
+      const house = name ? this.houses.get(name) : undefined;
+      if (!name || !house) {
+        this.events.onPlace(at(e));
+        return;
+      }
+      const counted = floorsAt(house.ring[0]);
+      const [lng, lat] = house.ring[0];
+      this.events.onHouse({ name, at: { lng, lat }, height: house.tall, counted, measured: !counted && house.height !== null });
     });
   }
 
@@ -502,18 +704,23 @@ export class EarthMap {
       ]);
       if (this.gone || this.housesAt !== middle) return;
       const features: Feature[] = [];
+      this.houses.clear();
       const inView = ({ ring: [[lng, lat]] }: MapHouse) =>
         lng > southWest.lng && lng < northEast.lng && lat > southWest.lat && lat < northEast.lat;
       for (const house of squares.flatMap((s) => s.houses)) {
         if (!inView(house)) continue;
         const area = areaOf(house.ring.map(([lng, lat]) => lngLatToGround({ lng, lat }, middle)));
+        const tall = heightOf(house, area, near(house.ring[0]));
+        const name = houseName(house.ring[0]);
+        this.houses.set(name, { ...house, tall });
         features.push(feature(
           { type: 'Polygon', coordinates: [[...house.ring, house.ring[0]]] },
-          { height: heightOf(house, area, near(house.ring[0])) },
+          { height: tall, name, counted: floorsAt(house.ring[0]) !== undefined },
         ));
       }
       this.whenReady(() =>
         (map.getSource('houses') as maplibregl.GeoJSONSource).setData({ type: 'FeatureCollection', features }));
+      if (this.chosenHouse) this.chooseHouse(this.chosenHouse);
     } catch (error) {
       console.warn('The houses could not be loaded', error);
       this.housesAt = null;

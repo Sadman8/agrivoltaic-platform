@@ -1,12 +1,13 @@
-import { Footprints, Square } from 'lucide-react';
-import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { Camera, Footprints, Square } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react';
 import { usePlatformStore } from '../store/usePlatformStore';
 import { stick } from '../three/Walker';
+import { askSensors, LandCamera } from './LandCamera';
 
 const REACH = 40;
 
 /** A round pad for the thumb. Pushing it further walks faster. */
-function ThumbPad() {
+export function ThumbPad() {
   const [at, setAt] = useState({ x: 0, y: 0 });
   const start = useRef<{ id: number; x: number; y: number } | null>(null);
 
@@ -50,7 +51,10 @@ export function WalkControls() {
   const walking = usePlatformStore((s) => s.walking);
   const { setWalking, openTool } = usePlatformStore.getState();
   const [touch] = useState(() => window.matchMedia('(pointer: coarse)').matches);
+  const [onLand, setOnLand] = useState(false);
+  const leaveLand = useCallback(() => setOnLand(false), []);
   if (viewMode !== '3d') return null;
+  if (onLand) return <LandCamera onClose={leaveLand} />;
 
   return (
     <>
@@ -73,6 +77,21 @@ export function WalkControls() {
           )}
           {walking ? 'Stop walking' : 'Walk in the field'}
         </button>
+        {!walking && touch && (
+          <button
+            type="button"
+            onClick={() => {
+              void askSensors().then(() => {
+                openTool(null);
+                setOnLand(true);
+              });
+            }}
+            className="flex shrink-0 items-center gap-2 rounded-md border border-edge bg-paper/95 px-3 py-2 text-sm font-medium shadow-panel hover:border-accent"
+          >
+            <Camera className="size-4 text-accent" aria-hidden="true" />
+            On your land
+          </button>
+        )}
         {walking && (
           <p className="rounded-md border border-edge bg-paper/95 px-3 py-2 text-sm shadow-panel">
             {touch

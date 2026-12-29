@@ -83,11 +83,11 @@ export function CropCalendar({ crops }: { crops: CropResult[] }) {
           <text x={x((i + 0.5) * 30.42)} y={H - 5} textAnchor="middle" fontSize="12" fill="var(--color-slate)">{m}</text>
         </g>
       ))}
-      {crops.map(({ zone, season }, i) => {
+      {crops.map(({ id, zone, season }, i) => {
         const y = i * line + 6;
         const ripe = season.ready;
         return (
-          <g key={zone.id}>
+          <g key={id}>
             <title>
               {`${zone.name}: planted ${formatDayShort(season.planted)}, ${ripe === null ? 'does not ripen' : `ripe from ${formatDayShort(ripe)}`}`}
             </title>

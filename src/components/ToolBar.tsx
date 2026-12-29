@@ -1,5 +1,6 @@
-import { Banknote, BookOpen, Bug, Columns2, Earth, FileText, LayoutGrid, Redo2, SlidersHorizontal, Undo2, type LucideIcon } from 'lucide-react';
+import { Banknote, BookOpen, Bug, Columns2, Droplets, Earth, FileText, HandCoins, LayoutGrid, ListChecks, Package, PlugZap, Redo2, Route, SlidersHorizontal, Sprout, Undo2, Users, type LucideIcon } from 'lucide-react';
 import { useEffect } from 'react';
+import { startTour } from './Tour';
 import { useAlerts } from '../store/useControlStore';
 import { isPage, usePlatformStore, type Tool } from '../store/usePlatformStore';
 
@@ -7,9 +8,16 @@ const TOOLS: { tool: Tool; label: string; Icon: LucideIcon }[] = [
   { tool: 'earth', label: 'Earth map', Icon: Earth },
   { tool: 'control', label: 'Control', Icon: SlidersHorizontal },
   { tool: 'pests', label: 'Pests', Icon: Bug },
-  { tool: 'report', label: 'Reports', Icon: FileText },
+  { tool: 'water', label: 'Water', Icon: Droplets },
+  { tool: 'power', label: 'Own power', Icon: PlugZap },
+  { tool: 'work', label: 'Work list', Icon: ListChecks },
   { tool: 'layout', label: 'Best layout', Icon: LayoutGrid },
+  { tool: 'crops', label: 'Best crops', Icon: Sprout },
   { tool: 'money', label: 'Money', Icon: Banknote },
+  { tool: 'parts', label: 'Parts list', Icon: Package },
+  { tool: 'offer', label: 'Offer', Icon: HandCoins },
+  { tool: 'customers', label: 'Customers', Icon: Users },
+  { tool: 'report', label: 'Reports', Icon: FileText },
   { tool: 'compare', label: 'Compare', Icon: Columns2 },
   { tool: 'research', label: 'Research', Icon: BookOpen },
 ];
@@ -80,15 +88,16 @@ export function ToolRail() {
   return (
     <nav
       aria-label="Tools"
-      className="flex shrink-0 gap-1 overflow-x-auto border-b border-line bg-paper p-1 md:absolute md:top-3 md:right-3 md:w-20 md:flex-col md:rounded-md md:border md:border-edge md:max-h-[calc(100%-1.5rem)] md:overflow-x-hidden md:overflow-y-auto md:shadow-panel"
+      className="flex shrink-0 gap-1 overflow-x-auto border-b border-line bg-paper p-1 md:absolute md:top-3 md:right-3 md:w-20 md:flex-col md:gap-0 md:rounded-md md:border md:border-edge md:max-h-[calc(100%-2.75rem)] md:overflow-x-hidden md:overflow-y-auto md:shadow-panel"
     >
       {TOOLS.map(({ tool, label, Icon }) => (
         <button
           key={tool}
           type="button"
+          data-tour={tool}
           aria-pressed={open === tool}
           onClick={() => openTool(open === tool ? null : tool)}
-          className={`relative flex min-w-[4.4rem] flex-1 shrink-0 flex-col items-center gap-1 rounded px-1 py-1.5 text-xs whitespace-nowrap md:min-w-0 md:flex-none md:py-2 ${
+          className={`relative flex min-w-[4.4rem] flex-1 shrink-0 flex-col items-center gap-1 rounded px-1 py-1.5 text-xs whitespace-nowrap md:gap-0.5 md:py-1 md:min-w-0 md:flex-none ${
             open === tool ? 'bg-accent/15 font-medium text-accent' : 'text-slate hover:bg-mist hover:text-ink'
           }`}
         >
@@ -97,6 +106,14 @@ export function ToolRail() {
           {tool === 'control' && <Badge />}
         </button>
       ))}
+      <button
+        type="button"
+        onClick={startTour}
+        className="flex min-w-[4.4rem] flex-1 shrink-0 flex-col items-center gap-1 rounded px-1 py-1.5 text-xs whitespace-nowrap md:gap-0.5 md:py-1 text-slate hover:bg-mist hover:text-ink md:min-w-0 md:flex-none"
+      >
+        <Route className="size-4.5" strokeWidth={1.75} aria-hidden="true" />
+        Tour
+      </button>
     </nav>
   );
 }

@@ -117,13 +117,16 @@ export function shadedSide(sun: SunState, rows: PanelRow[], angles: number[], i:
 const COLUMN = 0.5;
 const columns = new Float64Array(2000);
 
-/** Share of some strips of ground that lies in panel shadow at one moment, from 0 to 1. */
+/** The parts of a tracker that decide how much light it keeps away. */
+type Shading = Pick<TrackerSpec, 'width' | 'through'>;
+
+/** Share of direct sun that the panels keep from some strips of ground at one moment, from 0 to 1. */
 export function shadedShare(
   strips: GroundRect[],
   sun: SunState,
   rows: PanelRow[],
   angles: ArrayLike<number>,
-  width: number,
+  { width, through }: Shading,
 ): number {
   const { x, y, z } = sun.direction;
   if (y <= 0.02) return 1;
@@ -165,11 +168,11 @@ export function shadedShare(
     shaded += (sum / n) * wide * depth;
     total += wide * depth;
   }
-  return total ? shaded / total : 0;
+  return total ? (shaded / total) * (1 - through) : 0;
 }
 
 /** Share of sky light that reaches one spot on the ground between and below the panels. */
-export function skyView(x: number, z: number, rows: PanelRow[], width: number): number {
+export function skyView(x: number, z: number, rows: PanelRow[], { width, through }: Shading): number {
   let hidden = 0;
   for (const { center, height, length } of rows) {
     const dx = center.x - x;
@@ -181,11 +184,11 @@ export function skyView(x: number, z: number, rows: PanelRow[], width: number): 
     const alongRow = (sine(dz + length / 2) - sine(dz - length / 2)) / 2;
     hidden += acrossRow * alongRow;
   }
-  return 1 - SKY_BLOCK * Math.min(1, hidden);
+  return 1 - SKY_BLOCK * Math.min(1, hidden) * (1 - through);
 }
 
 /** Average of `skyView` over some strips of ground. */
-export function meanSkyView(strips: GroundRect[], rows: PanelRow[], width: number): number {
+export function meanSkyView(strips: GroundRect[], rows: PanelRow[], tracker: Shading): number {
   if (!rows.length) return 1;
   let sum = 0;
   let total = 0;
@@ -199,7 +202,7 @@ export function meanSkyView(strips: GroundRect[], rows: PanelRow[], width: numbe
           s.minX + ((i + 0.5) / nx) * (s.maxX - s.minX),
           s.minZ + ((j + 0.5) / nz) * (s.maxZ - s.minZ),
           rows,
-          width,
+          tracker,
         );
       }
     }
@@ -237,7 +240,10 @@ export function dailyLight(date: string, layout: SiteLayout): DailyLight {
   const nx = Math.round((b.maxX - b.minX) / CELL);
   const nz = Math.round((b.maxZ - b.minZ) / CELL);
   const direct = new Float32Array(nx * nz);
-  /** The last step in which a cell was in shadow, so overlapping shadows count once. */
+  /**
+   * The last step in which a cell was in shadow, so overlapping shadows count once: twice the step
+   * below a panel, one more below a house.
+   */
   const shadedAt = new Int16Array(nx * nz).fill(-1);
 
   let directSum = 0;
@@ -257,7 +263,7 @@ export function dailyLight(date: string, layout: SiteLayout): DailyLight {
     const angles = rowAngles(sun, rows, tracker);
     const kx = sun.direction.x / sun.direction.y;
     const kz = sun.direction.z / sun.direction.y;
-    const step = min / STEP_MIN;
+    const step = (min / STEP_MIN) * 2;
     rows.forEach((row, r) => {
       // The shadow of a panel is a slanted rectangle on the ground.
       const sinT = Math.sin(angles[r]);
@@ -275,8 +281,11 @@ export function dailyLight(date: string, layout: SiteLayout): DailyLight {
         for (let iz = j0; iz <= j1; iz++) shadedAt[iz * nx + ix] = step;
       }
     });
-    if (around) castHouseShadows(around, sun, b, nx, nz, (cell) => (shadedAt[cell] = step));
-    for (let i = 0; i < direct.length; i++) if (shadedAt[i] !== step) direct[i] += light.direct;
+    if (around) castHouseShadows(around, sun, b, nx, nz, (cell) => (shadedAt[cell] = step + 1));
+    for (let i = 0; i < direct.length; i++) {
+      if (shadedAt[i] === step) direct[i] += light.direct * tracker.through;
+      else if (shadedAt[i] !== step + 1) direct[i] += light.direct;
+    }
   }
 
   const aroundKey = around?.key ?? '';
@@ -289,7 +298,7 @@ export function dailyLight(date: string, layout: SiteLayout): DailyLight {
         const z = b.minZ + (iz + 0.5) * CELL;
         const cell = iz * nx + ix;
         view[cell] = isInside(site.outline, x, z)
-          ? skyView(x, z, rows, tracker.width) * (beside ? beside[cell] : 1)
+          ? skyView(x, z, rows, tracker) * (beside ? beside[cell] : 1)
           : -1;
       }
     }

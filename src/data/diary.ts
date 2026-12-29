@@ -55,6 +55,9 @@ export async function readDiary(siteId: string): Promise<DiaryEntry[]> {
   return list.sort((a, b) => b.at.localeCompare(a.at));
 }
 
+/** The diaries of all fields, for a backup. */
+export const readAllDiaries = (): Promise<DiaryEntry[]> => withStore<DiaryEntry[]>('readonly', (s) => s.getAll());
+
 export const addToDiary = (entry: DiaryEntry): Promise<IDBValidKey> => withStore('readwrite', (s) => s.put(entry));
 export const removeFromDiary = (id: string): Promise<undefined> => withStore('readwrite', (s) => s.delete(id));
 

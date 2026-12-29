@@ -1,7 +1,7 @@
 import { neighboursOf, rowAngles, shadeFromNeighbour } from '../geo/shadeModel';
 import { hiddenShare, meanSky, rowSkylines } from '../geo/skyline';
 import { sunAtMoment, type SunState } from '../geo/sunPosition';
-import type { Climate, LngLat, SiteLayout } from '../types/platform';
+import type { Climate, LngLat, Running, SiteLayout } from '../types/platform';
 import { airTemperature, irradianceAt, type Irradiance } from './weather';
 
 /** What reaches the glass of a panel at some angle, and what it makes of it. */
@@ -14,28 +14,47 @@ export function onGlass(
   lit: number,
   /** Share of the sky that houses leave free. */
   sky = 1,
+  /** Share of the light on open ground that the back of the panel turns into power as well. */
+  back = 0,
 ): { watts: number; glassTemp: number; perKw: number } {
   const facing = Math.max(0, sun.direction.x * Math.sin(angle) + sun.direction.y * Math.cos(angle));
   // Sunlight landing on the tilted panels, W/m2.
-  const watts = light.beam * facing * lit + ((light.diffuse * (1 + Math.cos(angle))) / 2) * sky;
+  const front = light.beam * facing * lit + ((light.diffuse * (1 + Math.cos(angle))) / 2) * sky;
+  const watts = front + (light.direct + light.diffuse) * sky * back;
   const glassTemp = airTempC + watts * 0.028;
   const perKw = Math.max(0, (watts / 1000) * (1 - 0.0035 * (glassTemp - 25)) * 0.9);
   return { watts, glassTemp, perKw };
 }
 
-const turned = new WeakMap<SiteLayout, { hold: number; layout: SiteLayout }>();
+/** Light that farm soil and low crops throw back. */
+const GROUND_BRIGHT = 0.2;
+/** The back of a panel makes about this share of what its front would, frames and tubes counted. */
+const BACK_WORKS = 0.68;
 
 /**
- * The field with every row that can turn held at one angle, in degrees. Used while someone holds
- * the panels from the control panel; the design itself stays as it is.
+ * Share of the light on open ground that the back of one row can use. Rows that stand close keep the
+ * ground below them dark, so little comes back.
  */
-export function turnedTo(layout: SiteLayout, hold: number | null): SiteLayout {
-  if (hold === null) return layout;
+export function backShare({ rows, tracker }: SiteLayout, i: number): number {
+  if (!tracker.back) return 0;
+  const { gap } = neighboursOf(rows)[i];
+  const dark = 0.8 * Math.min(1, tracker.width / gap) * (1 - tracker.through);
+  return GROUND_BRIGHT * BACK_WORKS * (1 - dark);
+}
+
+const turned = new WeakMap<SiteLayout, { key: string; layout: SiteLayout }>();
+
+/**
+ * The field with its rows held at the angles that the control panel gives them. The design itself
+ * stays as it is.
+ */
+export function turnedTo(layout: SiteLayout, running: Running | null): SiteLayout {
+  if (!running || !layout.rows.some((r) => r.id in running.held)) return layout;
   const before = turned.get(layout);
-  if (before?.hold === hold) return before.layout;
-  const rows = layout.rows.map((r) => (r.tilt === 'sun' ? { ...r, tilt: hold } : r));
+  if (before?.key === running.key) return before.layout;
+  const rows = layout.rows.map((r) => (r.tilt === 'sun' && r.id in running.held ? { ...r, tilt: running.held[r.id] } : r));
   const held = { ...layout, rows };
-  turned.set(layout, { hold, layout: held });
+  turned.set(layout, { key: running.key, layout: held });
   return held;
 }
 
@@ -51,9 +70,9 @@ export function rowYields(
   const angles = rowAngles(sun, rows, tracker);
   const perKw = angles.map((angle, i) => {
     const lit = 1 - shadeFromNeighbour(sun, rows, angles, tracker.width, i);
-    if (!houses) return onGlass(sun, light, airTempC, angle, lit).perKw;
+    if (!houses) return onGlass(sun, light, airTempC, angle, lit, 1, backShare(layout, i)).perKw;
     const sunny = lit * (1 - hiddenShare(houses[i], sun));
-    return onGlass(sun, light, airTempC, angle, sunny, meanSky(houses[i])).perKw;
+    return onGlass(sun, light, airTempC, angle, sunny, meanSky(houses[i]), backShare(layout, i)).perKw;
   });
   return { angles, perKw };
 }

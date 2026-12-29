@@ -12,14 +12,15 @@ import type {
 } from '../types/platform';
 import { withDesign } from './design';
 import { buildField } from './fieldBuilder';
-import { PANEL_WIDTH, toRow, USUAL_BAYS } from './panels';
+import { toRow, USUAL_BAYS } from './panels';
+import { trackerParts } from './panelTypes';
 import { hash01 } from './weather';
 
 /** The demo field, laid out by hand. Everything in it is made-up sample data. */
 
 const tracker: TrackerSpec = {
   pitch: 8.5,
-  width: PANEL_WIDTH,
+  ...trackerParts(undefined),
   hubHeight: 3.6,
   maxTiltDeg: 55,
 };
@@ -44,7 +45,7 @@ function buildRows(): PanelRow[] {
         tilt: 'sun' as const,
       };
       // One row is deliberately weak, so there is a fault to find.
-      rows.push(toRow(setup, id === 'S-08' ? 0.63 : 0.95 + 0.05 * hash01(id)));
+      rows.push(toRow(setup, id === 'S-08' ? 0.63 : 0.95 + 0.05 * hash01(id), tracker));
     }
   }
   return rows;

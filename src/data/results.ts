@@ -2,20 +2,23 @@ import { rectArea } from '../geo/shapes';
 import type { CropKind, CropZone, Prices, SiteLayout } from '../types/platform';
 import { openSpot, spotOf } from './cropLight';
 import {
-  bestPlanting,
   concernFor,
   growSeason,
   harvestOf,
+  planCrops,
   yearlyDay,
   type Concern,
   type Season,
 } from './growthModel';
-import { evenRows, ROW_LIMITS, toRow, usualHealth } from './panels';
+import { closestRows, evenRows, ROW_LIMITS, toRow, usualHealth } from './panels';
 import { yearlyPower } from './solarYield';
+import { turnsOf } from './turns';
 
 /** What a whole field gives in a year: electricity, harvest and money. */
 
 export interface CropResult {
+  /** Names this line: the beds and the turn of the crop in them. */
+  id: string;
   zone: CropZone;
   /** Square metres of beds. */
   area: number;
@@ -56,7 +59,7 @@ export interface LandScore {
 }
 
 /** Rows this close together, in metres, are the closest the app tries: a field for power only. */
-export const CLOSEST_TRIED = 5.5;
+export const closestTried = (layout: SiteLayout): number => Math.ceil(closestRows(layout.tracker) * 2 - 0.01) / 2;
 
 const solarOnly = new Map<string, number>();
 
@@ -64,11 +67,11 @@ const solarOnly = new Map<string, number>();
 function mostPower(layout: SiteLayout): number {
   const { origin, climate, around, outline } = layout.site;
   const beds = layout.zones.filter((z) => z.underPanels).map((z) => z.strips);
-  const key = JSON.stringify([origin, climate?.key, around?.key, outline, beds]);
+  const key = JSON.stringify([origin, climate?.key, around?.key, outline, beds, layout.tracker.panel]);
   let kwh = solarOnly.get(key);
   if (kwh === undefined) {
-    const rows = evenRows(layout, CLOSEST_TRIED, ROW_LIMITS.height[0]).map((r) =>
-      toRow(r, usualHealth(layout.site.id, r.id)),
+    const rows = evenRows(layout, closestTried(layout), ROW_LIMITS.height[0]).map((r) =>
+      toRow(r, usualHealth(layout.site.id, r.id), layout.tracker),
     );
     kwh = yearlyPower({ ...layout, rows }).total;
     if (solarOnly.size > 20) solarOnly.clear();
@@ -84,19 +87,25 @@ export function resultsOf(layout: SiteLayout): Results {
   const before = known.get(layout);
   if (before) return before;
   const power = yearlyPower(layout);
-  const crops = layout.zones.map((zone): CropResult => {
-    const spot = spotOf(layout, zone);
-    const season = growSeason(zone.plant, spot, yearlyDay(zone.planted, YEAR));
+  const crops = layout.zones.flatMap((beds): CropResult[] => {
+    const spot = spotOf(layout, beds);
     const open = openSpot(spot);
-    const openDay = zone.plantedAtBest ? bestPlanting(zone.plant, open) : zone.planted;
-    return {
-      zone,
-      area: zone.strips.reduce((sum, s) => sum + rectArea(s), 0),
-      season,
-      concern: concernFor(zone.plant, season),
-      harvest: harvestOf(season),
-      openHarvest: harvestOf(growSeason(zone.plant, open, yearlyDay(openDay, YEAR))),
-    };
+    const turns = turnsOf(beds);
+    const area = beds.strips.reduce((sum, s) => sum + rectArea(s), 0);
+    // Without panels the same crops get the days that suit them there.
+    const { days } = planCrops(turns.map((t) => t.plant), open, beds.plantedAtBest ? undefined : beds.planted);
+    return turns.map((zone, i) => {
+      const season = growSeason(zone.plant, spot, yearlyDay(zone.planted, YEAR));
+      return {
+        id: `${zone.id}-${i}`,
+        zone,
+        area,
+        season,
+        concern: concernFor(zone.plant, season),
+        harvest: harvestOf(season),
+        openHarvest: harvestOf(growSeason(zone.plant, open, yearlyDay(days[i] ?? zone.planted, YEAR))),
+      };
+    });
   });
   const under = crops.filter((c) => c.zone.underPanels);
   const sum = (value: (c: CropResult) => number) => under.reduce((s, c) => s + value(c) * c.area, 0);

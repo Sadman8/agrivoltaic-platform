@@ -219,6 +219,12 @@ export class LightingRig {
     }
   }
 
+  /** Takes away the drawn sky and the haze, so whatever is behind the picture shows. */
+  setOpen(open: boolean): void {
+    this.dome.visible = !open;
+    this.scene.fog = open ? null : this.fog;
+  }
+
   dispose(): void {
     this.baked?.dispose();
     this.baker.dispose();

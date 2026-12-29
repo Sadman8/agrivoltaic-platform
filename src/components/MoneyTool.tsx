@@ -6,7 +6,7 @@ import type { CropPrices, Prices } from '../types/platform';
 import { inputBox, quietButton, Readings } from './Readings';
 
 /** Keeps the text while someone types, so "0." is not thrown away. */
-function NumberBox(props: { label: string; value: number; wide?: boolean; onChange: (v: number) => void }) {
+export function NumberBox(props: { label: string; value: number; wide?: boolean; onChange: (v: number) => void }) {
   const { label, value, wide, onChange } = props;
   const [text, setText] = useState(String(value));
   useEffect(() => {
@@ -152,8 +152,8 @@ export function MoneyTool() {
         </button>
       )}
       <p className="text-sm text-slate">
-        A simple estimate. It leaves out taxes, loans, repairs and price changes, and counts one planting of
-        each crop a year. Ask a specialist before you invest.
+        A simple estimate. It leaves out taxes, loans, repairs and price changes, and counts every crop you
+        planned for the year. Ask a specialist before you invest.
       </p>
     </>
   );

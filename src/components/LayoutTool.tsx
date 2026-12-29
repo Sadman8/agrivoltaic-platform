@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { bestOf, tryLayouts, type Trial } from '../data/layoutFinder';
 import { formatLand, formatMwh, formatShare, landMeaning, resultsOf } from '../data/results';
 import { hasOwnRows, usePlatformStore } from '../store/usePlatformStore';
+import { PanelType } from './PanelType';
 import { inputBox, mainButton, quietButton, Readings, Slider } from './Readings';
 
 const W = 340;
@@ -105,8 +106,18 @@ function Tradeoff(props: {
 /** The last search, so that opening the tool again does not start over. */
 let last: { question: string; trials: Trial[] } | null = null;
 
-/** Tries many layouts and suggests the one with the best balance of power and harvest. */
+/** The panels first, then where to put them. */
 export function LayoutTool() {
+  return (
+    <>
+      <PanelType />
+      <BestLayout />
+    </>
+  );
+}
+
+/** Tries many layouts and suggests the one with the best balance of power and harvest. */
+function BestLayout() {
   const layout = usePlatformStore((s) => s.layout);
   const ownRows = usePlatformStore(hasOwnRows);
   const setRows = usePlatformStore((s) => s.setRows);
@@ -122,7 +133,8 @@ export function LayoutTool() {
     layout.site.id,
     layout.site.climate?.key,
     layout.site.outline,
-    layout.zones.map((z) => [z.plant, z.plantedAtBest || z.planted, z.strips]),
+    layout.tracker.panel,
+    layout.zones.map((z) => [z.plant, z.plantedAtBest || z.planted, z.later, z.strips]),
   ]);
   useEffect(() => {
     setPicked(null);

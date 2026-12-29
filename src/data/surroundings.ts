@@ -1,6 +1,7 @@
 import { groundToLngLat, lngLatToGround } from '../geo/projection';
 import { areaOf, boundsOf, isNear, rectCorners, rectGap } from '../geo/shapes';
 import type { GroundPoint, GroundRect, House, LngLat, SiteInfo, Surroundings } from '../types/platform';
+import { floorsAt, houseName } from './houseFloors';
 import { heightOf, heightsBetween, luckOf } from './houseHeights';
 import { mapSquare, squaresBetween, type Position } from './mapTiles';
 
@@ -20,6 +21,9 @@ const MOST_PLACES = 6;
 
 /** The real surroundings of a place, if they were loaded before. */
 export const knownSurroundings = (at: LngLat): Surroundings | undefined => ready.get(nameOf(at));
+
+/** After someone counted floors, every place is drawn up again. */
+export const forgetSurroundings = (): void => ready.clear();
 
 export async function fetchSurroundings(at: LngLat): Promise<Surroundings> {
   const known = knownSurroundings(at);
@@ -41,15 +45,18 @@ export async function fetchSurroundings(at: LngLat): Promise<Surroundings> {
 
   const houses: House[] = [];
   let guessed = 0;
+  const counted: string[] = [];
   for (const h of squares.flatMap((s) => s.houses)) {
     const outline = h.ring.map(ground);
     if (!touches(outline)) continue;
-    if (h.height === null) guessed++;
+    const floors = floorsAt(h.ring[0]);
+    if (floors) counted.push(`${houseName(h.ring[0])}:${floors}`);
+    else if (h.height === null) guessed++;
     const height = heightOf(h, areaOf(outline), nearHeight(h.ring[0]));
     houses.push({ outline, bounds: boundsOf(outline), height, luck: luckOf(h.ring[0]) });
   }
   const around: Surroundings = {
-    key: nameOf(at),
+    key: [nameOf(at), ...counted].join('|'),
     houses,
     guessed,
     shading: [],
@@ -68,7 +75,7 @@ export async function fetchSurroundings(at: LngLat): Promise<Surroundings> {
     sands: shapes(squares.flatMap((s) => s.sands)),
     wetlands: shapes(squares.flatMap((s) => s.wetlands)),
   };
-  ready.set(around.key, around);
+  ready.set(nameOf(at), around);
   if (ready.size > MOST_PLACES) ready.delete(ready.keys().next().value!);
   return around;
 }

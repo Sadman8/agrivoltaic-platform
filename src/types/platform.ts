@@ -56,6 +56,8 @@ export interface Climate {
   swing: number[];
   /** Sunlight as a share of a cloudless day, from 0 to 1. */
   clear: number[];
+  /** Rain in mm. Left out in weather that was fetched by an earlier version. */
+  rain?: number[];
 }
 
 /** A real house near a field, as it stands on the map. */
@@ -122,6 +124,22 @@ export interface TrackerSpec {
   /** Usual height of the rotation axis above the ground. */
   hubHeight: number;
   maxTiltDeg: number;
+  /** Which panels; left out for the usual ones. */
+  panel?: PanelChoice;
+  /** Share of the light that passes through the panels, from 0 to 1. */
+  through: number;
+  /** True when the panels also use light that comes from below. */
+  back: boolean;
+}
+
+export type PanelSize = 'small' | 'medium' | 'long';
+export type PanelKind = 'front' | 'both' | 'light';
+
+export interface PanelChoice {
+  size: PanelSize;
+  kind: PanelKind;
+  /** Power of one panel in full sun; left out for what such a panel usually has. */
+  watts?: number;
 }
 
 /** 'sun' turns with the sun. A number is a fixed angle in degrees: plus faces east, minus west. */
@@ -195,6 +213,12 @@ export interface CropZone {
   plantedAtBest: boolean;
   /** Zones with the same number are planted together, so they can be compared. */
   planting: number;
+  /** Crops that follow in the same beds, in order, with their planting days. */
+  later?: { plant: CropKind; planted: string }[];
+  /** Crops that were wanted too, but that the year has no time left for. */
+  noRoom?: CropKind[];
+  /** Set on the crops of one year when there are several: 0 for the first, 1 for the next. */
+  turn?: number;
 }
 
 export type SensorKind = 'soil' | 'light' | 'weather';
@@ -224,7 +248,13 @@ export interface Design {
   rows?: RowSetup[];
   /** Planting day for each crop, as "05-01". Empty text or nothing means the best day here. */
   plantingDays?: string[];
+  /** Crops that follow in the same beds in the same year, for each crop. */
+  laterCrops?: CropKind[][];
+  /** Which panels; left out for the usual ones. */
+  panel?: PanelChoice;
 }
+
+export type WholeDesign = Required<Omit<Design, 'panel'>> & Pick<Design, 'panel'>;
 
 /** What a person fills in to add a field. `buildField` turns it into a `SiteLayout`. */
 export interface FieldSpec extends Design {
@@ -248,7 +278,7 @@ export interface FieldSpec extends Design {
 export interface SavedDesign {
   id: string;
   name: string;
-  design: Required<Design>;
+  design: WholeDesign;
 }
 
 export interface CropPrices {
@@ -283,6 +313,22 @@ export interface FieldSettings {
 
 export type Status = 'nominal' | 'warning' | 'offline';
 
+/** What the control panel does to the rows and the sensors of a field right now. */
+export interface Running {
+  /** Changes whenever anything below does. */
+  key: string;
+  /** Angle that turning rows are held at, in degrees; rows left out follow the sun. */
+  held: Record<string, number>;
+  off: string[];
+  /** Rows that are being washed; these are off too. */
+  wet: string[];
+  /** Share of the power that dust on the glass costs, from 0 to 1. */
+  dust: Record<string, number>;
+  /** Rows without dirty panels, because someone washed them. */
+  washed: string[];
+  sensorsOff: string[];
+}
+
 /** How far a crop has come on one day. */
 export interface ZoneGrowth {
   /** False while the beds are bare, from harvest to the next planting. */
@@ -309,6 +355,8 @@ export interface ZoneReading {
   /** About the water in the soil; bare beds are always fine. */
   status: Status;
   growth: ZoneGrowth;
+  /** The crop that has its turn in these beds now. */
+  now: CropZone;
 }
 
 export interface SensorReading {

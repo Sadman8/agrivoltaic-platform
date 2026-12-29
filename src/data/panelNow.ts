@@ -1,10 +1,9 @@
 import { shadedSide, shadeFromNeighbour } from '../geo/shadeModel';
 import { hiddenShare, meanSky, rowSkylines } from '../geo/skyline';
 import { siteClock, siteTimeToIso, sunAt } from '../geo/sunPosition';
-import type { PanelRow, SiteLayout } from '../types/platform';
+import type { PanelRow, Running, SiteLayout } from '../types/platform';
 import { conditionsOf, isEast } from './panelHealth';
-import { MODULE_KW } from './panels';
-import { onGlass, rowYields, turnedTo } from './solarYield';
+import { backShare, onGlass, rowYields, turnedTo } from './solarYield';
 import { airTemperature, irradianceAt } from './weather';
 
 /** Everything worked out for one panel at one moment. */
@@ -20,11 +19,11 @@ export interface PanelNow {
 export function panelNow(
   iso: string,
   field: SiteLayout,
-  hold: number | null,
+  running: Running | null,
   rowId: string,
   panel: number,
 ): PanelNow {
-  const layout = turnedTo(field, hold);
+  const layout = turnedTo(field, running);
   const { site, rows, tracker } = layout;
   const i = rows.findIndex((r) => r.id === rowId);
   const { date, minutes } = siteClock(iso, site.timeZone);
@@ -38,21 +37,22 @@ export function panelNow(
   const beside = first ? Math.min(1, share * 2) : Math.max(0, share * 2 - 1);
   const houses = rowSkylines(site.around, rows)?.[i] ?? [];
   const shade = 1 - (1 - beside) * (1 - hiddenShare(houses, sun));
-  const { watts, glassTemp, perKw } = onGlass(sun, light, temp, angles[i], 1 - shade, meanSky(houses));
+  const { watts, glassTemp, perKw } = onGlass(sun, light, temp, angles[i], 1 - shade, meanSky(houses), backShare(layout, i));
   const original = field.rows.find((r) => r.id === rowId)!;
-  const { health } = conditionsOf(site.id, original)[panel - 1];
-  return { watts: perKw * MODULE_KW * 1000 * health, light: watts, shade, glassTemp };
+  const { health } = conditionsOf(site.id, original, running?.washed.includes(rowId))[panel - 1];
+  const kept = running?.off.includes(rowId) ? 0 : 1 - (running?.dust[rowId] ?? 0);
+  return { watts: kept * ((perKw * original.ratedKw) / original.moduleCount) * 1000 * health, light: watts, shade, glassTemp };
 }
 
 const DAY_STEP = 20;
 let lastDay: { key: string; rows: PanelRow[]; perKw: Record<string, number> } | null = null;
 
 /** Kilowatt-hours that each kilowatt of a row makes on one whole day. */
-export function rowDay(date: string, field: SiteLayout, hold: number | null): Record<string, number> {
+export function rowDay(date: string, field: SiteLayout, running: Running | null): Record<string, number> {
   const { site } = field;
-  const key = `${date},${hold},${site.climate?.key ?? ''},${site.around?.key ?? ''}`;
+  const key = `${date},${JSON.stringify(running?.held)},${site.climate?.key ?? ''},${site.around?.key ?? ''}`;
   if (lastDay && lastDay.key === key && lastDay.rows === field.rows) return lastDay.perKw;
-  const layout = turnedTo(field, hold);
+  const layout = turnedTo(field, running);
   const sums = new Float64Array(layout.rows.length);
   const midnight = Date.parse(siteTimeToIso(date, 0, site.timeZone));
   for (let min = 0; min < 1440; min += DAY_STEP) {

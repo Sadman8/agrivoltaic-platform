@@ -1,332 +1,152 @@
-import { Droplets, X } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { Droplets, Lightbulb, Lock, LockOpen, OctagonX, Radio, SprayCan, Sun } from 'lucide-react';
+import { useState } from 'react';
 import { dayName } from '../data/alerts';
 import {
-  holdText,
+  dustMean,
+  lightsOn,
   minutesText,
+  MODES,
   pumpBlock,
-  SALT_SOURCE,
-  saltLimit,
-  soilAt,
-  soilOf,
+  shareOn,
+  washBlock,
   type Controls,
+  type Mode,
 } from '../data/control';
 import { daysOf } from '../data/forecast';
+import { madeAt } from '../data/powerFlow';
 import { WEATHER_SOURCE } from '../data/realWeather';
+import { sensorsOf } from '../data/sensors';
 import { formatClock, siteClock } from '../geo/sunPosition';
-import { loadForecast, send, useAlerts, useControls, useControlStore, useForecast } from '../store/useControlStore';
+import { send, useAlerts, useControls, useControlStore, useForecast } from '../store/useControlStore';
 import { usePlatformStore } from '../store/usePlatformStore';
 import type { SiteLayout } from '../types/platform';
 import { AlertList } from './AlertList';
+import { CleaningTab } from './control/CleaningTab';
+import { GuardTab } from './control/GuardTab';
+import { PinDialog } from './control/PinDialog';
+import { RulesTab } from './control/RulesTab';
+import { SensorsTab } from './control/SensorsTab';
+import { SolarTab } from './control/SolarTab';
+import { WaterTab } from './control/WaterTab';
+import { ForecastButton, SwitchLine, whenAt, whenIn } from './ControlParts';
 import { PageFrame, Section, TestMode } from './PageFrame';
-import { Choices, inputBox, mainButton, quietButton, Slider } from './Readings';
+import { Choices, inputBox, quietButton } from './Readings';
 
-/** "Today 14:05" or "28 Dec 14:05", on the clock of the field. */
-export function whenAt(iso: string, now: string, timeZone: string): string {
-  const { date, minutes } = siteClock(iso, timeZone);
-  const day =
-    date === siteClock(now, timeZone).date
-      ? 'Today'
-      : new Date(`${date}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
-  return `${day} ${formatClock(minutes)}`;
+const TABS = [
+  { value: 'overview', label: 'Overview' },
+  { value: 'sensors', label: 'Sensors' },
+  { value: 'solar', label: 'Solar' },
+  { value: 'water', label: 'Watering' },
+  { value: 'cleaning', label: 'Cleaning' },
+  { value: 'guard', label: 'Lights and gate' },
+  { value: 'rules', label: 'Own rules' },
+  { value: 'history', label: 'History' },
+] as const;
+export type ControlTab = (typeof TABS)[number]['value'];
+
+export interface TabProps {
+  c: Controls;
+  layout: SiteLayout;
+  now: string;
 }
 
-/** A number that counts only once it is finished, so that half-typed numbers change nothing. */
-export function NumberBox(props: { label: string; unit: string; value: number; min: number; max: number; onChange: (n: number) => void }) {
-  const [text, setText] = useState<string | null>(null);
-  const done = () => {
-    const n = Number(text);
-    if (text !== null && text.trim() && Number.isFinite(n)) {
-      const next = Math.round(Math.max(props.min, Math.min(props.max, n)));
-      if (next !== props.value) props.onChange(next);
-    }
-    setText(null);
-  };
-  return (
-    <label className="flex items-center justify-between gap-3">
-      <span className="text-slate">{props.label}</span>
-      <span className="flex shrink-0 items-center gap-2">
-        <input
-          inputMode="numeric"
-          value={text ?? String(props.value)}
-          onChange={(e) => setText(e.target.value)}
-          onBlur={done}
-          onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
-          className={`w-16 px-2 py-1 text-right font-mono text-sm ${inputBox}`}
-        />
-        <span className="w-10 text-sm text-slate">{props.unit}</span>
-      </span>
-    </label>
-  );
-}
+const minutesLeft = (until: string, now: string) => minutesText(Math.max(1, Math.ceil((Date.parse(until) - Date.parse(now)) / 60_000)));
+const lastEnd = (c: Controls) => Object.values(c.pump?.zones ?? {}).sort().at(-1) ?? '';
 
-export function Switch(props: { label: string; note?: string; on: boolean; onChange: (on: boolean) => void }) {
+function Modes({ c }: { c: Controls }) {
   return (
-    <label className="flex cursor-pointer items-start justify-between gap-3">
-      <span>
-        {props.label}
-        {props.note && <span className="block text-sm text-slate">{props.note}</span>}
-      </span>
-      <input type="checkbox" role="switch" checked={props.on} onChange={(e) => props.onChange(e.target.checked)} className="switch mt-0.5" />
-    </label>
-  );
-}
-
-function Pump({ c, layout, now }: { c: Controls; layout: SiteLayout; now: string }) {
-  const { timeZone } = layout.site;
-  const block = pumpBlock(c, layout);
-  const [start, setStart] = useState('06:00');
-  const [minutes, setMinutes] = useState(30);
-  const ran = c.pump ? Date.parse(now) - Date.parse(c.pump.from) : 0;
-  const total = c.pump ? Date.parse(c.pump.until) - Date.parse(c.pump.from) : 1;
-  const left = Math.max(1, Math.ceil((total - ran) / 60_000));
-  return (
-    <Section title="Water pump">
-      <div className="flex flex-wrap items-center gap-4">
-        <Droplets className={`size-9 shrink-0 ${c.pump ? 'text-accent' : 'text-chart-other'}`} strokeWidth={1.5} aria-hidden="true" />
-        <div className="min-w-0 flex-1 basis-40" aria-live="polite">
-          <p className="text-xl font-medium">{c.pump ? 'Pumping' : 'Off'}</p>
-          <p className="text-sm text-slate">
-            {c.pump
-              ? `Stops by itself at ${formatClock(siteClock(c.pump.until, timeZone).minutes)}, in ${minutesText(left)}`
-              : block
-                ? `It may not run now: ${block}.`
-                : `Stops by itself after ${minutesText(c.pumpMinutes)}`}
-          </p>
-        </div>
-        {c.pump ? (
-          <button type="button" onClick={() => send({ do: 'pump', on: false })} className="rounded-md bg-alert px-4 py-2 font-medium text-on-accent hover:brightness-110">
-            Stop pump
+    <Section title="Modes" note="One press sets everything at once. You can still change single things afterwards.">
+      <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+        {Object.entries(MODES).map(([id, { label, does }]) => (
+          <button
+            key={id}
+            type="button"
+            disabled={!!c.stopped}
+            aria-pressed={c.mode === id}
+            onClick={() => send({ do: 'mode', mode: id as Mode })}
+            className={`rounded-md border px-3 py-2 text-left disabled:opacity-40 ${
+              c.mode === id ? 'border-accent bg-mist' : 'border-edge bg-well hover:border-accent'
+            }`}
+          >
+            <span className="block font-medium">{label}</span>
+            <span className="block text-sm text-slate">{does}</span>
           </button>
-        ) : (
-          <button type="button" disabled={!!block} onClick={() => send({ do: 'pump', on: true, minutes: c.pumpMinutes })} className={mainButton}>
-            Start pump
-          </button>
-        )}
+        ))}
       </div>
-      {c.pump && (
-        <div className="h-1 overflow-hidden rounded-full bg-edge" aria-hidden="true">
-          <div className="h-full bg-accent" style={{ width: `${Math.min(100, (ran / total) * 100)}%` }} />
-        </div>
-      )}
-      <NumberBox label="Stop by itself after" unit="min" value={c.pumpMinutes} min={1} max={240} onChange={(pumpMinutes) => send({ do: 'set', change: { pumpMinutes } })} />
-      <Switch
-        label="Keep the pump off when the water is too salty"
-        on={c.saltStop}
-        onChange={(saltStop) => send({ do: 'set', change: { saltStop } })}
-      />
+    </Section>
+  );
+}
 
-      <div className="border-t border-line pt-3">
-        <h3 className="font-medium">Watering times, every day</h3>
-        {c.times.length > 0 && (
-          <ul className="mt-1 divide-y divide-line">
-            {c.times.map((t) => (
-              <li key={t.id} className="flex items-center gap-3 py-1.5">
-                <span className="font-mono">{formatClock(t.start)}</span>
-                <span className="mr-auto text-slate">for {minutesText(t.minutes)}</span>
-                <input
-                  type="checkbox"
-                  role="switch"
-                  aria-label={`Watering at ${formatClock(t.start)}`}
-                  checked={t.on}
-                  onChange={(e) => send({ do: 'time', time: { ...t, on: e.target.checked } })}
-                  className="switch"
-                />
-                <button
-                  type="button"
-                  aria-label={`Remove watering at ${formatClock(t.start)}`}
-                  onClick={() => send({ do: 'forgetTime', id: t.id })}
-                  className="grid size-8 place-items-center rounded text-slate hover:bg-mist hover:text-ink"
-                >
-                  <X className="size-4" aria-hidden="true" />
-                </button>
-              </li>
-            ))}
-          </ul>
+function Switches({ c, layout, now, open }: TabProps & { open: (tab: ControlTab) => void }) {
+  const sensors = sensorsOf(layout);
+  const sensorsOn = sensors.filter((s) => !c.sensorsOff.includes(s.id)).length;
+  const share = shareOn(c, layout);
+  const dust = dustMean(c, layout, now);
+  const lit = lightsOn(c, now, layout);
+  const more = (tab: ControlTab) => (
+    <button type="button" onClick={() => open(tab)} className={quietButton}>Details</button>
+  );
+  const flip = (label: string, on: boolean, disabled: boolean, onChange: (on: boolean) => void) => (
+    <input type="checkbox" role="switch" aria-label={label} checked={on} disabled={disabled} onChange={(e) => onChange(e.target.checked)} className="switch" />
+  );
+  return (
+    <Section title="Switches">
+      <ul className="divide-y divide-line">
+        {layout.rows.length > 0 && (
+          <SwitchLine
+            icon={<Sun className="size-5" />}
+            name="Solar"
+            warn={share < 1}
+            state={share === 0 ? 'Turned off' : share < 1 ? `On for ${Math.round(share * 100)}% of the panels` : `On, making ${Math.round(madeAt(now, c, layout)).toLocaleString('en')} kW now`}
+          >
+            {/* Turning everything off asks once more, so that lives on its own page. */}
+            {share < 1 && !c.stopped && !c.wash && (
+              <button type="button" onClick={() => send({ do: 'solar', on: true })} className={quietButton}>Turn on</button>
+            )}
+            {more('solar')}
+          </SwitchLine>
         )}
-        <form
-          className="mt-2 flex flex-wrap items-end gap-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const [h, m] = start.split(':').map(Number);
-            if (!Number.isFinite(h) || !Number.isFinite(m)) return;
-            send({ do: 'time', time: { id: crypto.randomUUID(), start: h * 60 + m, minutes, on: true } });
-          }}
+        <SwitchLine
+          icon={<Droplets className="size-5" />}
+          name="Water pump"
+          state={c.pump ? `On, stops in ${minutesLeft(lastEnd(c), now)}` : pumpBlock(c, layout) ? 'Off, and it may not run now' : 'Off'}
+          warn={!c.pump && !!pumpBlock(c, layout)}
         >
-          <label className="text-sm text-slate">
-            Start at
-            <input type="time" required value={start} onChange={(e) => setStart(e.target.value)} className={`mt-1 block px-2 py-1 font-mono text-ink ${inputBox}`} />
-          </label>
-          <label className="text-sm text-slate">
-            For
-            <select value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} className={`mt-1 block px-2 py-1.5 text-ink ${inputBox}`}>
-              {[10, 15, 20, 30, 45, 60, 90, 120].map((n) => <option key={n} value={n}>{minutesText(n)}</option>)}
-            </select>
-          </label>
-          <button type="submit" disabled={c.times.length >= 8} className={quietButton}>Add watering time</button>
-        </form>
-      </div>
+          {flip('Water pump', !!c.pump, !c.pump && !!pumpBlock(c, layout), (on) => send(on ? { do: 'pump', on, minutes: c.pumpMinutes } : { do: 'pump', on }))}
+          {more('water')}
+        </SwitchLine>
+        {layout.rows.length > 0 && (
+          <SwitchLine
+            icon={<SprayCan className="size-5" />}
+            name="Cleaning pump"
+            state={c.wash ? `On, ready in ${minutesLeft(c.wash.until, now)}` : `Off, dust costs ${dust.toFixed(1)}% power`}
+          >
+            {flip('Cleaning pump', !!c.wash, !c.wash && !!washBlock(c), (on) => send({ do: 'wash', on }))}
+            {more('cleaning')}
+          </SwitchLine>
+        )}
+        <SwitchLine icon={<Radio className="size-5" />} name="Sensors" state={`${sensorsOn} of ${sensors.length} on`} warn={sensorsOn < sensors.length}>
+          {flip('All sensors', sensorsOn === sensors.length, false, (on) => send({ do: 'sensor', ids: sensors.map((s) => s.id), on }))}
+          {more('sensors')}
+        </SwitchLine>
+        <SwitchLine
+          icon={<Lightbulb className="size-5" />}
+          name="Field lights"
+          state={c.lights === 'dark' ? (lit ? 'On, because it is dark' : 'Off, on when it gets dark') : lit ? 'On' : 'Off'}
+        >
+          {flip('Field lights', lit, false, (on) => send({ do: 'set', change: { lights: on ? 'on' : 'off' } }))}
+          {more('guard')}
+        </SwitchLine>
+        <SwitchLine icon={c.gateOpen ? <LockOpen className="size-5" /> : <Lock className="size-5" />} name="Gate" state={c.gateOpen ? 'Unlocked' : 'Locked'} warn={c.gateOpen}>
+          <button type="button" onClick={() => send({ do: 'gate', open: !c.gateOpen })} className={quietButton}>{c.gateOpen ? 'Lock' : 'Unlock'}</button>
+          {more('guard')}
+        </SwitchLine>
+      </ul>
     </Section>
   );
 }
 
-function Reading(props: { label: string; value: string; unit: string; note: ReactNode; warn?: boolean }) {
-  return (
-    <div className="min-w-0">
-      <dt className="text-sm text-slate">{props.label}</dt>
-      <dd>
-        <span className="font-mono text-xl">{props.value}</span> <span className="text-sm text-slate">{props.unit}</span>
-        <span className={`block text-sm ${props.warn ? 'text-alert' : 'text-slate'}`}>{props.note}</span>
-      </dd>
-    </div>
-  );
-}
-
-function Water({ c, layout, now }: { c: Controls; layout: SiteLayout; now: string }) {
-  const { zones } = layout;
-  const soil = soilAt(c, now);
-  const { level, salt } = c.readings;
-  const limit = saltLimit(zones);
-  const seen = new Set<string>();
-  const crops = zones.filter((z) => !seen.has(z.plant) && seen.add(z.plant));
-  return (
-    <Section title="Water and salt">
-      <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3">
-        <Reading label="Soil moisture" value={soil.toFixed(0)} unit="%" note={c.pump ? 'Going up' : 'Drying slowly'} />
-        <Reading
-          label="Water on the field"
-          value={level.toFixed(0)}
-          unit="cm"
-          warn={level >= c.floodAt}
-          note={level >= c.floodAt ? 'Flood' : `Warns at ${c.floodAt} cm`}
-        />
-        <Reading
-          label="Salt in the water"
-          value={salt.toFixed(1)}
-          unit="dS/m"
-          warn={!!limit && salt > limit.whole}
-          note={limit ? (salt > limit.whole ? `Too much for ${limit.crop.toLowerCase()}` : `Fine up to ${limit.whole.toFixed(1)}`) : 'No known limit for these crops'}
-        />
-      </dl>
-      <table className="w-full">
-        <caption className="sr-only">Soil moisture for each crop</caption>
-        <thead className="text-left text-sm text-slate">
-          <tr>
-            <th scope="col" className="py-1 font-normal">Crop</th>
-            <th scope="col" className="py-1 text-right font-normal">Soil</th>
-            <th scope="col" className="py-1 text-right font-normal">Likes</th>
-            <th scope="col" className="py-1 pl-3 text-right font-normal">Now</th>
-          </tr>
-        </thead>
-        <tbody>
-          {crops.map((z) => {
-            const here = soilOf(z, zones, soil);
-            const [low, high] = z.moistureRange;
-            const word = here < low ? 'Dry' : here > high ? 'Too wet' : 'Good';
-            return (
-              <tr key={z.id} className="border-t border-line">
-                <th scope="row" className="py-1.5 text-left font-normal">
-                  <span className="mr-2 inline-block size-2.5 rounded-sm" style={{ background: z.color }} />
-                  {z.crop}
-                </th>
-                <td className="text-right font-mono text-sm">{here.toFixed(0)}%</td>
-                <td className="text-right font-mono text-sm text-slate">{low}–{high}%</td>
-                <td className={`pl-3 text-right ${word === 'Good' ? '' : 'text-alert'}`}>{word}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-      <NumberBox label="Flood warning from" unit="cm" value={c.floodAt} min={1} max={200} onChange={(floodAt) => send({ do: 'set', change: { floodAt } })} />
-      <details className="border-t border-line pt-3">
-        <summary className="cursor-pointer font-medium">Try it: pretend sensors</summary>
-        <div className="mt-2 space-y-2">
-          <p className="text-sm text-slate">No sensors are connected. Move these to see how the warnings and the safety stop work.</p>
-          <Slider label="Soil moisture" text={`${soil.toFixed(0)}%`} value={Math.round(soil)} min={5} max={55} step={1} onChange={(v) => send({ do: 'pretend', change: { soil: v } })} />
-          <Slider label="Water on the field" text={`${level} cm`} value={level} min={0} max={60} step={1} onChange={(v) => send({ do: 'pretend', change: { level: v } })} />
-          <Slider label="Salt in the water" text={`${salt.toFixed(1)} dS/m`} value={salt} min={0} max={6} step={0.1} onChange={(v) => send({ do: 'pretend', change: { salt: v } })} />
-        </div>
-      </details>
-      <p className="text-sm text-slate">
-        Salt limits: <a href={SALT_SOURCE.url} target="_blank" rel="noreferrer" className="text-accent underline underline-offset-2">{SALT_SOURCE.name}</a>
-      </p>
-    </Section>
-  );
-}
-
-function Panels({ c, layout }: { c: Controls; layout: SiteLayout }) {
-  const turning = layout.rows.filter((r) => r.tilt === 'sun').length;
-  const fixed = layout.rows.length - turning;
-  const [angle, setAngle] = useState(c.hold || 30);
-  const most = layout.tracker.maxTiltDeg;
-  if (!turning) {
-    return (
-      <Section title="Panel tilt">
-        <p>{fixed ? 'All rows in this field are fixed, so there is nothing to turn.' : 'This field has no panels.'}</p>
-      </Section>
-    );
-  }
-  const mode = c.hold === null ? 'sun' : c.hold === 0 ? 'flat' : 'angle';
-  return (
-    <Section
-      title="Panel tilt"
-      note={`${turning} ${turning === 1 ? 'row turns' : 'rows turn'}${fixed ? `, ${fixed} fixed` : ''}. The 3D view shows it.`}
-    >
-      <p className="text-xl font-medium" aria-live="polite">Panels {holdText(c.hold)}</p>
-      <Choices
-        label="Panel tilt"
-        value={mode}
-        options={[
-          { value: 'sun', label: 'Follow sun' },
-          { value: 'flat', label: 'Lie flat' },
-          { value: 'angle', label: 'Hold angle' },
-        ]}
-        onChange={(m) => send({ do: 'hold', hold: m === 'sun' ? null : m === 'flat' ? 0 : angle })}
-      />
-      {mode === 'angle' && (
-        <Slider
-          label="Angle"
-          text={`${Math.abs(angle)}° ${angle > 0 ? 'east' : 'west'}`}
-          value={angle}
-          min={-most}
-          max={most}
-          step={5}
-          onChange={(v) => {
-            // Zero is lying flat, which has its own button.
-            const next = v === 0 ? (angle > 0 ? -5 : 5) : v;
-            setAngle(next);
-            send({ do: 'hold', hold: next });
-          }}
-        />
-      )}
-      <Switch
-        label="Lie flat by itself in strong wind"
-        note="Looks three hours ahead in the forecast. You put the panels back yourself."
-        on={c.autoFlat}
-        onChange={(autoFlat) => send({ do: 'set', change: { autoFlat } })}
-      />
-      <NumberBox label="Strong wind from gusts of" unit="km/h" value={c.windLimit} min={10} max={200} onChange={(windLimit) => send({ do: 'set', change: { windLimit } })} />
-      <p className="text-sm text-slate">Ask your panel supplier for the right wind limit. 60 km/h is only a starting point.</p>
-    </Section>
-  );
-}
-
-/** The forecast, or the button to ask for it. */
-export function ForecastButton({ why }: { why: string }) {
-  const weather = useControlStore((s) => s.weather);
-  return (
-    <div className="space-y-2">
-      <p>{why}</p>
-      <button type="button" disabled={weather === 'loading'} onClick={() => void loadForecast()} className={mainButton}>
-        {weather === 'loading' ? 'Getting the forecast…' : 'Get the forecast'}
-      </button>
-      {weather === 'failed' && <p className="text-alert">The weather service did not answer. Check the internet and try again.</p>}
-      <p className="text-sm text-slate">Only a rounded location, about 1 km, is sent to {WEATHER_SOURCE.name}.</p>
-    </div>
-  );
-}
-
-function Weather({ c, layout, now }: { c: Controls; layout: SiteLayout; now: string }) {
+function Weather({ c, layout, now }: TabProps) {
   const forecast = useForecast();
   const weather = useControlStore((s) => s.weather);
   const { timeZone } = layout.site;
@@ -369,10 +189,11 @@ function Weather({ c, layout, now }: { c: Controls; layout: SiteLayout; now: str
   );
 }
 
-function History({ c, now, timeZone }: { c: Controls; now: string; timeZone: string }) {
+function History({ c, now, layout }: TabProps) {
+  const { timeZone } = layout.site;
   const [all, setAll] = useState(false);
   const [name, setName] = useState(c.name);
-  const shown = all ? c.log : c.log.slice(0, 8);
+  const shown = all ? c.log : c.log.slice(0, 20);
   return (
     <Section title="History" note="Who changed what, and when.">
       <label className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -399,12 +220,44 @@ function History({ c, now, timeZone }: { c: Controls; now: string; timeZone: str
       ) : (
         <p>Nothing yet. Every button you press here is written down.</p>
       )}
-      {c.log.length > 8 && (
+      {c.log.length > 20 && (
         <button type="button" onClick={() => setAll(!all)} className={quietButton}>
           {all ? 'Show fewer' : `Show all ${c.log.length}`}
         </button>
       )}
     </Section>
+  );
+}
+
+/** Always in reach: one press turns everything off. It never asks, and never needs the PIN. */
+function EmergencyBar({ c, now, layout }: TabProps) {
+  return (
+    <div className={`sticky bottom-0 z-20 border-t px-3 py-2.5 sm:px-6 ${c.stopped ? 'border-alert bg-alert/15 backdrop-blur-sm' : 'border-line bg-paper'}`}>
+      <div className="mx-auto flex max-w-[76rem] flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        {c.stopped ? (
+          <>
+            <p className="min-w-0 flex-1 basis-64" role="alert">
+              <strong className="font-semibold">Emergency stop is on.</strong>{' '}
+              <span>Everything is off since {whenIn(c.stopped, now, layout.site.timeZone)}. </span>
+              <span>Make sure nobody is near the machines before you release it.</span>
+            </p>
+            <button type="button" onClick={() => send({ do: 'clear' })} className={`${quietButton} py-2`}>Release the stop</button>
+          </>
+        ) : (
+          <>
+            <p className="min-w-0 flex-1 basis-40 text-sm text-slate">The emergency stop turns off the solar and all pumps, and lays the panels flat.</p>
+            <button
+              type="button"
+              onClick={() => send({ do: 'stop' })}
+              className="flex items-center gap-2 rounded-full bg-alert px-5 py-2.5 font-semibold text-on-accent ring-2 ring-alert/40 ring-offset-2 ring-offset-paper hover:brightness-110"
+            >
+              <OctagonX className="size-5" aria-hidden="true" />
+              Emergency stop
+            </button>
+          </>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -415,10 +268,12 @@ export function Control({ onClose }: { onClose: () => void }) {
   const now = useControlStore((s) => s.now);
   const notSaved = useControlStore((s) => s.notSaved);
   const alerts = useAlerts();
+  const [tab, setTab] = useState<ControlTab>('overview');
   const { site } = layout;
+  const props: TabProps = { c, layout, now };
   return (
     <PageFrame page="control" title={`${site.name} control panel`} onClose={onClose}>
-      <main className="mx-auto max-w-[76rem] space-y-4 px-3 pt-5 pb-16 sm:px-6">
+      <main className="mx-auto min-h-[calc(100dvh-8.5rem)] max-w-[76rem] space-y-4 px-3 pt-5 pb-10 sm:px-6">
         <header className="space-y-2">
           <h1 id="page-title" className="text-2xl leading-tight font-semibold">Control panel</h1>
           <p className="text-slate">
@@ -427,21 +282,33 @@ export function Control({ onClose }: { onClose: () => void }) {
           <TestMode>No machine or sensor is connected, so nothing on real land moves. The safety stops work the way the real ones should.</TestMode>
           {notSaved && <p className="text-alert">This browser did not save your last change.</p>}
         </header>
-        <Section title={alerts.length ? `Needs attention: ${alerts.length}` : 'Needs attention'}>
-          <AlertList alerts={alerts} />
-        </Section>
-        <div className="grid items-start gap-4 lg:grid-cols-2">
-          <div className="grid min-w-0 gap-4">
-            <Pump c={c} layout={layout} now={now} />
-            <Weather c={c} layout={layout} now={now} />
-          </div>
-          <div className="grid min-w-0 gap-4">
-            <Water c={c} layout={layout} now={now} />
-            <Panels c={c} layout={layout} />
-          </div>
+        <div className="-mx-3 overflow-x-auto px-3 sm:mx-0 sm:px-0">
+          <Choices label="Part of the control panel" value={tab} options={TABS} onChange={setTab} className="w-max" />
         </div>
-        <History c={c} now={now} timeZone={site.timeZone} />
+        {tab === 'overview' && (
+          <div className="grid items-start gap-4 lg:grid-cols-2">
+            <div className="grid min-w-0 gap-4">
+              <Switches {...props} open={setTab} />
+              <Weather {...props} />
+            </div>
+            <div className="grid min-w-0 gap-4">
+              <Section title={alerts.length ? `Needs attention: ${alerts.length}` : 'Needs attention'}>
+                <AlertList alerts={alerts} />
+              </Section>
+              <Modes c={c} />
+            </div>
+          </div>
+        )}
+        {tab === 'sensors' && <SensorsTab {...props} />}
+        {tab === 'solar' && <SolarTab {...props} />}
+        {tab === 'water' && <WaterTab {...props} />}
+        {tab === 'cleaning' && <CleaningTab {...props} />}
+        {tab === 'guard' && <GuardTab {...props} />}
+        {tab === 'rules' && <RulesTab {...props} />}
+        {tab === 'history' && <History {...props} />}
       </main>
+      <EmergencyBar {...props} />
+      <PinDialog />
     </PageFrame>
   );
 }

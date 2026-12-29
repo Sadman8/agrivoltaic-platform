@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { usePlatformStore } from '../store/usePlatformStore';
 import { dragRow } from '../data/rowEdits';
+import { allTurns } from '../data/turns';
 import { loadAssets } from './assets';
+import { sceneLink } from './sceneLink';
 import { SceneManager } from './SceneManager';
 
 /** How long the field waits for the real map before it opens with a made-up countryside, in ms. */
@@ -20,7 +22,7 @@ export function Scene3DView() {
 
     const start = async () => {
       const [assets] = await Promise.all([
-        loadAssets(store.getState().layout.zones.map((z) => z.plant)),
+        loadAssets(allTurns(store.getState().layout.zones).map((z) => z.plant)),
         // If the map comes later than that, the land around the field changes when it is there.
         Promise.race([
           store.getState().loadSurroundings(),
@@ -43,7 +45,7 @@ export function Scene3DView() {
 
       const s = store.getState();
       view.setLayers(s.layers);
-      view.setHold(s.hold);
+      view.setRunning(s.running);
       view.setTime(s.activeDateTime);
       view.setCropTint(s.cropTint);
       view.setSelection(s.selectedEntity);
@@ -54,7 +56,7 @@ export function Scene3DView() {
         if (now.revision !== s.revision) return;
         view.setSteadySky(now.playing && now.timeline === 'season');
         if (now.layout !== before.layout) view.setLayout(now.layout);
-        if (now.hold !== before.hold) view.setHold(now.hold);
+        if (now.running !== before.running) view.setRunning(now.running);
         if (now.activeDateTime !== before.activeDateTime) view.setTime(now.activeDateTime);
         if (now.layers !== before.layers) view.setLayers(now.layers);
         if (now.cropTint !== before.cropTint) view.setCropTint(now.cropTint);
@@ -71,6 +73,7 @@ export function Scene3DView() {
       await view.prepare();
       if (cancelled) return;
       view.setActive(store.getState().viewMode === '3d');
+      sceneLink.current = view;
       setState('ready');
     };
 
@@ -83,6 +86,7 @@ export function Scene3DView() {
     return () => {
       cancelled = true;
       unsubscribe();
+      if (sceneLink.current === scene) sceneLink.current = null;
       scene?.dispose();
     };
   }, []);
@@ -90,7 +94,7 @@ export function Scene3DView() {
   return (
     <div
       ref={host}
-      className="relative h-full w-full overflow-hidden bg-[#cfe1ec]"
+      className="scene-host relative h-full w-full overflow-hidden bg-[#cfe1ec]"
       aria-label="3D view of the field"
       aria-busy={state === 'loading'}
     >

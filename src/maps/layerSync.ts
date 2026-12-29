@@ -119,10 +119,10 @@ const SOIL = toRgb('#94745a');
 export function zoneColor(zone: CropZone, tint: CropTint, frame: TelemetryFrame | null): string {
   const reading = frame?.zones[zone.id];
   if (!reading) return zone.color;
-  const { growth, moisturePct } = reading;
+  const { growth, moisturePct, now } = reading;
   if (tint === 'ndvi') return toHex(sampleRgb(NDVI_SCALE.stops, growth.ndvi));
   if (tint === 'moisture') return toHex(sampleRgb(MOISTURE_SCALE.stops, moisturePct));
-  const young = mix(toRgb(zone.color), FRESH, 0.5 * Math.max(0, 1 - growth.size / 0.7));
+  const young = mix(toRgb(now.color), FRESH, 0.5 * Math.max(0, 1 - growth.size / 0.7));
   return toHex(mix(young, FADED, growth.fading * 0.75));
 }
 
@@ -214,7 +214,7 @@ export function locateEntity(
     const row = layout.rows.find((r) => r.id === id);
     if (!row) return null;
     if (!panel) return { ...row.center, y: 2, span: 27 };
-    const { dx, dz } = panelOffset(row, Math.min(panel, row.moduleCount));
+    const { dx, dz } = panelOffset(row, Math.min(panel, row.moduleCount), layout.tracker.width);
     return { x: row.center.x + dx, z: row.center.z + dz, y: row.height, span: 9 };
   }
   if (type === 'crop_zone') {

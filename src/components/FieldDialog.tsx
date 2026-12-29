@@ -3,7 +3,7 @@ import { spotOf } from '../data/cropLight';
 import { CROP_KINDS, CROPS } from '../data/crops';
 import { buildField, fieldProblem } from '../data/fieldBuilder';
 import { adviceFor } from '../data/growthAdvice';
-import { bestPlanting, formatDay, growSeason, yearlyDay } from '../data/growthModel';
+import { formatDay, growSeason, planCrops, yearlyDay } from '../data/growthModel';
 import { LIMITS } from '../data/limits';
 import { knownClimate } from '../data/realWeather';
 import { knownSurroundings } from '../data/surroundings';
@@ -13,6 +13,7 @@ import { areaOf } from '../geo/shapes';
 import { usePlatformStore } from '../store/usePlatformStore';
 import type { CropKind, FieldSpec, LngLat, SiteLayout } from '../types/platform';
 import { FieldPlan } from './FieldPlan';
+import { LaterCrops } from './LaterCrops';
 import { PlantingSelect } from './PlantingSelect';
 import { Choices, inputBox, mainButton, quietButton } from './Readings';
 
@@ -33,7 +34,11 @@ interface Draft {
   crops: CropKind[];
   /** One for each crop; empty text means the best day at this place. */
   plantingDays: string[];
+  /** Crops that follow in the same beds, for each crop. */
+  laterCrops: CropKind[][];
 }
+
+type CropLine = [crop: CropKind, day: string, later: CropKind[]];
 
 const input = `mt-1 w-full px-2.5 py-2 ${inputBox}`;
 
@@ -49,6 +54,7 @@ function toDraft(spec: FieldSpec | null): Draft {
     corners: spec?.shape?.map((p) => groundToLngLat(p, spec)) ?? null,
     crops: spec?.crops ?? ['lettuce', 'potato'],
     plantingDays: (spec?.crops ?? ['lettuce', 'potato']).map((_, i) => spec?.plantingDays?.[i] ?? ''),
+    laterCrops: (spec?.crops ?? ['lettuce', 'potato']).map((_, i) => spec?.laterCrops?.[i] ?? []),
   };
 }
 
@@ -81,6 +87,7 @@ function toSpec(draft: Draft, id: string, before: FieldSpec | null, first: Draft
           return { x: round(p.x), z: round(p.z) };
         });
   } else if (draft.corners) spec.shape = [];
+  if (before?.panel) spec.panel = before.panel;
   // Rows that were changed one by one only make sense while the ground below them stays the same.
   if (before?.rows && !newGround(spec, before)) spec.rows = before.rows;
   return spec;
@@ -111,6 +118,7 @@ function fromDraft(draft: Draft, id: string): FieldSpec {
     panelHeight: number(draft.panelHeight, LIMITS.panelHeight, 3.6),
     crops: draft.crops,
     plantingDays: draft.plantingDays,
+    laterCrops: draft.laterCrops,
   };
 }
 
@@ -132,7 +140,7 @@ function CropOutlook({ line, layout }: { line: number; layout: SiteLayout }) {
   if (!zone) return null;
   const day = yearlyDay(zone.planted, new Date().getFullYear());
   const season = growSeason(zone.plant, spotOf(layout, zone), day);
-  const { status, text } = adviceFor(zone, season, layout);
+  const { status, text } = adviceFor(zone.later?.length ? { ...zone, turn: 0 } : zone, season, layout);
   const ready = season.ready === null ? '' : `Ready around ${formatDay(season.ready)}. `;
   return (
     <p className={`mt-1 text-sm ${status === 'warning' ? 'text-alert' : 'text-slate'}`}>
@@ -229,9 +237,14 @@ export function FieldDialog({ spec, start = null, onClose, onSaved }: {
   };
 
   const placed = draft.lat.trim() !== '' && draft.lng.trim() !== '';
-  const setCrops = (lines: [CropKind, string][]) =>
-    setDraft((d) => ({ ...d, crops: lines.map(([c]) => c), plantingDays: lines.map(([, p]) => p) }));
-  const cropLines = draft.crops.map((c, i): [CropKind, string] => [c, draft.plantingDays[i]]);
+  const setCrops = (lines: CropLine[]) =>
+    setDraft((d) => ({
+      ...d,
+      crops: lines.map(([c]) => c),
+      plantingDays: lines.map(([, p]) => p),
+      laterCrops: lines.map(([, , l]) => l),
+    }));
+  const cropLines = draft.crops.map((c, i): CropLine => [c, draft.plantingDays[i], draft.laterCrops[i]]);
 
   const range = ([min, max]: readonly [number, number]) => ({ min, max });
 
@@ -314,6 +327,7 @@ export function FieldDialog({ spec, start = null, onClose, onSaved }: {
           <div className="col-span-2">
             <Label text="Time zone">
               <select
+                translate="no"
                 value={draft.timeZone}
                 onChange={(e) => set('timeZone', e.target.value)}
                 className={input}
@@ -424,17 +438,19 @@ export function FieldDialog({ spec, start = null, onClose, onSaved }: {
           <p className="text-sm text-slate sm:col-span-full">
             {spec?.rows && !next.rows
               ? 'You changed the ground or the spacing, so the rows start again in even lines. Your own changes to single rows will be gone.'
-              : 'You can change every single row later, in the field itself.'}
+              : 'You can change every single row, and choose the kind of panel, later in the field itself.'}
           </p>
         </fieldset>
 
         <fieldset>
           <legend className="mb-1 font-medium">Crops under the panels, and when to plant them</legend>
           <ol className="space-y-2">
-            {cropLines.map(([crop, planted], i) => {
+            {cropLines.map(([crop, planted, later], i) => {
               const zone = layout && zoneOfLine(layout, i);
-              const best = zone ? bestPlanting(crop, spotOf(layout, zone)) : null;
-              const change = (line: [CropKind, string]) =>
+              const best = zone
+                ? planCrops([crop, ...(zone.later ?? []).map((l) => l.plant)], spotOf(layout, zone)).days[0]
+                : null;
+              const change = (line: CropLine) =>
                 setCrops(cropLines.map((old, j) => (j === i ? line : old)));
               return (
                 // The order is the identity here: each line is a place in the field.
@@ -443,7 +459,7 @@ export function FieldDialog({ spec, start = null, onClose, onSaved }: {
                     <select
                       aria-label={`Crop ${i + 1}`}
                       value={crop}
-                      onChange={(e) => change([e.target.value as CropKind, planted])}
+                      onChange={(e) => change([e.target.value as CropKind, planted, later])}
                       className={`min-w-0 basis-full px-2.5 py-2 sm:flex-1 sm:basis-0 ${inputBox}`}
                     >
                       {CROP_KINDS.map((k) => (
@@ -456,7 +472,7 @@ export function FieldDialog({ spec, start = null, onClose, onSaved }: {
                       label={`Planting day for crop ${i + 1}`}
                       value={planted}
                       best={best}
-                      onChange={(day) => change([crop, day])}
+                      onChange={(day) => change([crop, day, later])}
                       className={`min-w-0 flex-1 px-2.5 py-2 ${inputBox}`}
                     />
                     <button
@@ -469,6 +485,14 @@ export function FieldDialog({ spec, start = null, onClose, onSaved }: {
                     </button>
                   </div>
                   {placed && layout && <CropOutlook line={i} layout={layout} />}
+                  <div className="mt-2 mb-4 border-l-2 border-line pl-3">
+                    <LaterCrops
+                      value={later}
+                      zone={zone || undefined}
+                      layout={layout}
+                      onChange={(next) => change([crop, planted, next])}
+                    />
+                  </div>
                 </li>
               );
             })}
@@ -483,7 +507,7 @@ export function FieldDialog({ spec, start = null, onClose, onSaved }: {
             disabled={draft.crops.length >= LIMITS.crops[1]}
             onClick={() => {
               const next = CROP_KINDS.find((k) => !draft.crops.includes(k)) ?? CROP_KINDS[0];
-              setCrops([...cropLines, [next, '']]);
+              setCrops([...cropLines, [next, '', []]]);
             }}
             className={`mt-2 ${quietButton}`}
           >

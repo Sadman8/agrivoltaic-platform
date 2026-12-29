@@ -82,13 +82,17 @@ export function nightTemperature(date: string, latitude: number, climate?: Clima
   return climate ? climate.night[dayOfYear(date)] : meanTemperature(date, latitude) - DAILY_SWING;
 }
 
+/** How far the afternoon rises above the average of the day, in °C. */
+export const usualSwing = (date: string, climate?: Climate): number =>
+  climate ? climate.swing[dayOfYear(date)] : DAILY_SWING;
+
 export function airTemperature(
   date: string,
   minutes: number,
   latitude: number,
   climate?: Climate,
 ): number {
-  const swing = climate ? climate.swing[dayOfYear(date)] : DAILY_SWING;
+  const swing = usualSwing(date, climate);
   const daily = swing * Math.cos(((minutes / 60 - 15.5) / 24) * 360 * DEG);
   return meanTemperature(date, latitude, climate) + daily;
 }

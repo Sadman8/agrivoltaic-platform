@@ -1,14 +1,15 @@
 import { formatClock, siteClock } from '../geo/sunPosition';
 import type { EntityType, SiteLayout } from '../types/platform';
-import { holdText, pumpBlock, saltLimit, soilAt, soilOf, type Controls } from './control';
+import { ACTS, holdOf, holdText, OWN_SENSORS, pumpBlock, saltLimit, soilsAt, ruleText, turns, type Controls } from './control';
 import { spotOf } from './cropLight';
 import { CROPS } from './crops';
 import { daysOf, strongWind, type Forecast } from './forecast';
 import { adviceFor } from './growthAdvice';
-import { growthOn } from './growthModel';
+import { dayNumber, growthOn, zoneOn } from './growthModel';
 import { conditionsOf, FAULT_NAMES, type PanelFault } from './panelHealth';
 import { threatsFor } from './pestRisk';
 import { resultsOf } from './results';
+import { lastSent, sensorsOf, valueAt } from './sensors';
 
 /** Everything that needs attention in one field, the most urgent first. */
 
@@ -63,11 +64,11 @@ export function lastingAlerts(layout: SiteLayout): Alert[] {
   for (const s of layout.sensors) {
     if (!s.online) list.push({ id: `sensor ${s.id}`, level: 'later', title: `${s.name} is not sending`, help: 'Replace its battery.', at: { type: 'sensor', id: s.id } });
   }
-  for (const { zone, season, concern } of resultsOf(layout).crops) {
+  for (const { id, zone, season, concern } of resultsOf(layout).crops) {
     if (concern === 'none') continue;
     const { text } = adviceFor(zone, season, layout);
     const title = { dark: 'Too much shade for', cold: 'Too cold for', hot: 'Too hot for', never: 'Will not ripen:' }[concern];
-    list.push({ id: `crop ${zone.id}`, level: 'later', title: `${title} ${zone.name.toLowerCase()}`, help: text, at: { type: 'crop_zone', id: zone.id } });
+    list.push({ id: `crop ${id}`, level: 'later', title: `${title} ${zone.name.toLowerCase()}`, help: text, at: { type: 'crop_zone', id: zone.id } });
   }
   lasting.set(layout, list);
   return list;
@@ -90,13 +91,47 @@ export function alertsOf(layout: SiteLayout, c: Controls, forecast: Forecast | n
   const { zones, site } = layout;
   const { date: today, minutes } = siteClock(now, site.timeZone);
   const { level, salt } = c.readings;
-  const growing = zones.filter((z) => growthOn(z, today, spotOf(layout, z)).standing);
+  const growing = zones
+    .map((z) => zoneOn(z, dayNumber(today)))
+    .filter((z) => growthOn(z, today, spotOf(layout, z)).standing);
 
-  if (level >= c.floodAt) {
+  const off = (id: string) => c.sensorsOff.includes(id);
+  if (c.stopped) {
+    list.push({ id: 'stop', level: 'urgent', title: 'The emergency stop is on', help: 'Release it on the Control page once everyone is safe.' });
+  } else if (c.solarOff && layout.rows.length) {
+    list.push({ id: 'solar', level: 'soon', title: 'The solar is turned off', help: 'The field makes no power until you turn it on.' });
+  }
+  const blind = [
+    off(OWN_SENSORS.level) && 'the flood stop',
+    off(OWN_SENSORS.salt) && c.saltStop && 'the salt stop',
+  ].filter((x): x is string => !!x);
+  if (blind.length) {
+    list.push({ id: 'blind', level: 'soon', title: `A safety sensor is off: ${names(blind)} cannot work`, help: 'The pump does not start by itself until the sensor is on again.' });
+  }
+  for (const sensor of sensorsOf(layout)) {
+    const limit = c.limits[sensor.id];
+    if (!limit || !sensor.works || off(sensor.id)) continue;
+    const value = valueAt(sensor, lastSent(c, sensor.id, now), c, layout);
+    const low = limit.low !== null && value < limit.low;
+    if (!low && (limit.high === null || value <= limit.high)) continue;
+    list.push({
+      id: `limit ${sensor.id}`,
+      level: 'soon',
+      title: `${sensor.name}: ${value.toFixed(sensor.digits)} ${sensor.unit}`,
+      help: `${low ? 'Below' : 'Above'} your limit of ${low ? limit.low : limit.high} ${sensor.unit}.`,
+      ...(sensor.inField && { at: { type: 'sensor' as const, id: sensor.id } }),
+    });
+  }
+  for (const rule of c.rules) {
+    if (rule.on && rule.then === 'warn' && c.ruleOn.includes(rule.id)) {
+      list.push({ id: `rule ${rule.id}`, level: 'soon', title: ruleText(rule), help: `Your own rule: ${ACTS.warn}.` });
+    }
+  }
+  if (!off(OWN_SENSORS.level) && level >= c.floodAt) {
     list.push({ id: 'flood', level: 'urgent', title: `Flood: ${level} cm of water on the field`, help: 'Open the drain. The pump stays off until the water is lower.' });
   }
   const limit = saltLimit(zones);
-  if (limit && salt > limit.whole) {
+  if (limit && !off(OWN_SENSORS.salt) && salt > limit.whole) {
     const bad = salt >= limit.most;
     list.push({
       id: 'salt',
@@ -107,14 +142,18 @@ export function alertsOf(layout: SiteLayout, c: Controls, forecast: Forecast | n
       }`,
     });
   }
-  const soil = soilAt(c, now);
-  const dry = growing.filter((z) => soilOf(z, zones, soil) < z.moistureRange[0]);
-  if (dry.length && !c.pump) {
+  const soils = soilsAt(c, layout, now);
+  const dry = growing.filter((z) => soils[z.id] < z.moistureRange[0] && !c.pump?.zones[z.id]);
+  if (dry.length) {
     list.push({
       id: 'dry',
       level: 'soon',
       title: `Dry soil: ${names([...new Set(dry.map((z) => z.crop.toLowerCase()))])}`,
-      help: pumpBlock(c, layout) ? 'The pump may not run now, so find other water.' : 'Start the pump, or add a watering time.',
+      help: pumpBlock(c, layout)
+        ? 'The pump may not run now, so find other water.'
+        : c.autoWater
+          ? 'Water by soil looks once an hour, and leaves out closed valves.'
+          : 'Start the pump, or turn on water by soil.',
     });
   }
   const unseen = c.visits.filter((v) => !v.seen);
@@ -135,7 +174,7 @@ export function alertsOf(layout: SiteLayout, c: Controls, forecast: Forecast | n
   if (forecast) {
     const days = daysOf(forecast, today);
     const wind = strongWind(forecast, now, site.timeZone, c.windLimit, 48);
-    const flat = c.hold === 0 || !layout.rows.some((r) => r.tilt === 'sun');
+    const flat = !layout.rows.some((r) => turns(r) && holdOf(c, r.id) !== 0);
     if (wind) {
       const near = wind.time <= `${today}T${formatClock(Math.min(1439, minutes + 360))}`;
       list.push({
@@ -144,7 +183,7 @@ export function alertsOf(layout: SiteLayout, c: Controls, forecast: Forecast | n
         title: `Strong wind ${whenText(wind.time, today)}: gusts of ${Math.round(wind.gust)} km/h`,
         help: flat ? 'The panels cannot turn or already lie flat.' : 'Lay the panels flat before it comes.',
       });
-    } else if (c.hold !== null) {
+    } else if (c.hold !== null && !c.stopped) {
       list.push({ id: 'hold', level: 'later', title: `All turning panels ${holdText(c.hold)}`, help: 'No strong wind is coming, so let them follow the sun again for more power.' });
     }
     const wet = days.slice(0, 3).find((d) => d.rain >= HEAVY_RAIN);
@@ -157,8 +196,10 @@ export function alertsOf(layout: SiteLayout, c: Controls, forecast: Forecast | n
       const crops = growing.filter((z) => threat.crops.includes(z.plant)).map((z) => CROPS[z.plant].crop.toLowerCase());
       list.push({ id: `pest ${threat.id}`, level: 'soon', title: `Weather for ${threat.name.toLowerCase()} ${day.date === today ? 'today' : `on ${dayName(day.date)}`}`, help: `Check the ${names([...new Set(crops)])}. ${threat.look}`, page: 'pests' });
     }
-  } else if (c.hold !== null) {
+  } else if (c.hold !== null && !c.stopped) {
     list.push({ id: 'hold', level: 'later', title: `All turning panels ${holdText(c.hold)}`, help: 'Let them follow the sun again when the wind is gone.' });
   }
-  return [...list, ...lastingAlerts(layout)].sort((a, b) => ORDER.indexOf(a.level) - ORDER.indexOf(b.level));
+  // Washing takes care of dirty panels, and a sensor that is off cannot fail.
+  const still = lastingAlerts(layout).filter(({ id, at }) => !at || (id.startsWith('dirty') ? !c.washed[at.id] : !(id.startsWith('sensor') && off(at.id))));
+  return [...list, ...still].sort((a, b) => ORDER.indexOf(a.level) - ORDER.indexOf(b.level));
 }

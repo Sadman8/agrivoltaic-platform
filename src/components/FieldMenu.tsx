@@ -1,15 +1,22 @@
-import { ChevronDown, Keyboard, MapPinPlus } from 'lucide-react';
+import { Archive, ChevronDown, Download, Keyboard, Link, MapPinPlus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { SAMPLES } from '../data/siteApi';
 import { usePlatformStore } from '../store/usePlatformStore';
 import type { FieldSpec } from '../types/platform';
+import { BackupDialog } from './BackupDialog';
 import { FieldDialog } from './FieldDialog';
+import { InstallDialog } from './InstallDialog';
+import { ShareDialog } from './ShareDialogs';
 
 /** The field's name doubles as the menu for switching, adding and editing fields. */
 export function FieldMenu() {
   const { layout, fields, notSaved, openField, openTool } = usePlatformStore();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<FieldSpec | 'new' | null>(null);
+  const [sharing, setSharing] = useState<FieldSpec | null>(null);
+  const [backup, setBackup] = useState(false);
+  const [install, setInstall] = useState(false);
+  const here = fields.find((f) => f.id === layout.site.id);
   const box = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
 
@@ -51,7 +58,7 @@ export function FieldMenu() {
           onClick={() => setOpen(!open)}
           className="flex max-w-full items-center gap-2 rounded-md border border-edge bg-well px-2.5 py-1 hover:border-accent"
         >
-          <span className="truncate">{layout.site.name}</span>
+          <span className="truncate" translate={here ? 'no' : undefined}>{layout.site.name}</span>
           <ChevronDown className={`size-4 shrink-0 text-slate ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
           <span className="sr-only">, change field</span>
         </button>
@@ -73,7 +80,7 @@ export function FieldMenu() {
                     id === layout.site.id ? 'bg-accent/15 font-medium text-accent' : 'hover:bg-mist'
                   }`}
                 >
-                  {name}
+                  <span translate={spec ? 'no' : undefined}>{name}</span>
                   {place && <span className="font-normal text-slate">, {place}</span>}
                 </button>
                 {spec && (
@@ -119,10 +126,48 @@ export function FieldMenu() {
               <Keyboard className="size-4 text-slate" aria-hidden="true" />
               Type in where the field is
             </button>
+            {here && (
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  setSharing(here);
+                }}
+                className="flex w-full items-center gap-2 rounded px-2.5 py-2 text-left hover:bg-mist"
+              >
+                <Link className="size-4 text-slate" aria-hidden="true" />
+                Share this field by link
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                setBackup(true);
+              }}
+              className="flex w-full items-center gap-2 rounded px-2.5 py-2 text-left hover:bg-mist"
+            >
+              <Archive className="size-4 text-slate" aria-hidden="true" />
+              Save or open a backup
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                setInstall(true);
+              }}
+              className="flex w-full items-center gap-2 rounded px-2.5 py-2 text-left hover:bg-mist"
+            >
+              <Download className="size-4 text-slate" aria-hidden="true" />
+              Install the app
+            </button>
           </div>
         </div>
       )}
 
+      {install && <InstallDialog onClose={() => setInstall(false)} />}
+      {backup && <BackupDialog onClose={() => setBackup(false)} />}
+      {sharing && <ShareDialog spec={sharing} onClose={() => setSharing(null)} />}
       {editing && (
         <FieldDialog spec={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />
       )}

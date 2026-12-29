@@ -1,6 +1,5 @@
 import { areaOf, boundsOf, crossesItself, rectArea, rectCorners, stripWithin } from '../geo/shapes';
 import type {
-  CropKind,
   CropZone,
   FieldSpec,
   GroundPoint,
@@ -10,10 +9,11 @@ import type {
   SiteLayout,
   TrackerSpec,
 } from '../types/platform';
-import { CROPS } from './crops';
 import { withDesign } from './design';
 import { LIMITS } from './limits';
-import { evenRows, PANEL_WIDTH, toRow, usualHealth } from './panels';
+import { evenRows, toRow, usualHealth } from './panels';
+import { trackerParts } from './panelTypes';
+import { openLooks, zoneLooks } from './turns';
 import { hash01 } from './weather';
 
 const ROAD_HALF = 3;
@@ -25,17 +25,11 @@ const FENCE_MARGIN = 3.5;
 /** Shorter strips have no room for a row of panels. */
 const SHORTEST_STRIP = 12;
 
-/** The part of a crop's facts that a zone carries with it. */
-function zoneLooks(kind: CropKind) {
-  const { crop, color, baseMoisture, moistureRange, dailyLightRange, ndvi } = CROPS[kind];
-  return { crop, color, baseMoisture, moistureRange, dailyLightRange, ndvi, plant: kind };
-}
-
 /** Draws up a whole field from the few things a person fills in. */
 export function buildField(spec: FieldSpec, real: Real = {}): SiteLayout {
   const base = spec.shape ? drawnField(spec, spec.shape) : tidyField(spec);
   base.rows = evenRows(base, spec.rowSpacing, spec.panelHeight).map((r) =>
-    toRow(r, usualHealth(spec.id, r.id)),
+    toRow(r, usualHealth(spec.id, r.id), base.tracker),
   );
   return withDesign(base, spec, real);
 }
@@ -71,7 +65,7 @@ export function fieldProblem(spec: FieldSpec): string | null {
 
 const trackerFor = (spec: FieldSpec): TrackerSpec => ({
   pitch: spec.rowSpacing,
-  width: PANEL_WIDTH,
+  ...trackerParts(spec.panel),
   hubHeight: spec.panelHeight,
   maxTiltDeg: 55,
 });
@@ -80,17 +74,13 @@ const trackerFor = (spec: FieldSpec): TrackerSpec => ({
 const plantLater = (planting: number) => ({ planted: '', plantedAtBest: true, planting });
 
 function openZone(spec: FieldSpec, id: string, strips: GroundRect[]): CropZone {
-  const facts = zoneLooks(spec.crops[0]);
   return {
-    ...facts,
+    ...openLooks(spec.crops[0]),
     ...plantLater(0),
     id,
-    name: `${facts.crop}, open field`,
     bounds: boundsOf(strips.flatMap(rectCorners)),
     strips,
     underPanels: false,
-    baseMoisture: facts.baseMoisture - 6,
-    ndvi: facts.ndvi - 0.16,
   };
 }
 

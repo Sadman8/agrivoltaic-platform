@@ -1,13 +1,25 @@
 import { boundsOf, holdsRect, rectsTouch } from '../geo/shapes';
-import type { GroundRect, PanelRow, RowSetup, SiteLayout, Tilt } from '../types/platform';
+import type { GroundRect, PanelRow, RowSetup, SiteLayout, Tilt, TrackerSpec } from '../types/platform';
+import { panelOf, wattsOf } from './panelTypes';
 import { hash01 } from './weather';
 
 /** Length of one bay: two modules side by side. The 3D models are made to this size. */
 export const BAY_LENGTH = 40 / 34;
-export const MODULE_KW = 0.58;
-export const PANEL_WIDTH = 4.6;
+/** Width that the 3D models of the panels were made for. */
+export const MODEL_WIDTH = 4.6;
 /** A row of the usual length, in bays: 40 metres. */
 export const USUAL_BAYS = 34;
+
+const BAYS_PER_POST = 8.5;
+
+/** Where the posts stand along a row, in metres from its middle. Always half-way along a bay. */
+export function postOffsets(bays: number): number[] {
+  const posts = Math.max(2, Math.round(bays / BAYS_PER_POST) + 1);
+  return Array.from({ length: posts }, (_, i) => {
+    const bay = Math.round((i / (posts - 1)) * (bays - 1));
+    return (bay + 0.5 - bays / 2) * BAY_LENGTH;
+  });
+}
 
 /** How far each part of a row can be changed. */
 export const ROW_LIMITS = {
@@ -17,8 +29,10 @@ export const ROW_LIMITS = {
   tilt: [-55, 55],
 } as const;
 
+/** Free air between the edges of two rows that lie flat, in metres. */
+const SIDE_GAP = 0.6;
 /** Rows stand at least this far apart, from middle to middle. */
-export const CLOSEST_ROWS = 5.2;
+export const closestRows = ({ width }: Pick<TrackerSpec, 'width'>): number => width + SIDE_GAP;
 /** Where one row ends and the next begins there is at least this much room. */
 const END_GAP = 0.6;
 /** Rows can be moved in steps of this many metres. */
@@ -26,9 +40,7 @@ export const MOVE_STEP = 0.5;
 
 export const snap = (v: number): number => Math.round(v / MOVE_STEP) * MOVE_STEP;
 
-export const rowKw = (bays: number): number => bays * 2 * MODULE_KW;
-
-export function toRow(setup: RowSetup, health: number): PanelRow {
+export function toRow(setup: RowSetup, health: number, tracker: Pick<TrackerSpec, 'panel'>): PanelRow {
   const { id, x, z, height, bays, tilt } = setup;
   return {
     id,
@@ -39,7 +51,7 @@ export function toRow(setup: RowSetup, health: number): PanelRow {
     length: bays * BAY_LENGTH,
     tilt,
     moduleCount: bays * 2,
-    ratedKw: rowKw(bays),
+    ratedKw: (bays * 2 * wattsOf(panelOf(tracker))) / 1000,
     health,
   };
 }
@@ -52,11 +64,11 @@ export function setupOf({ id, center, height, bays, tilt }: PanelRow): RowSetup 
 export const usualHealth = (siteId: string, rowId: string): number =>
   0.95 + 0.05 * hash01(`${siteId}${rowId}`);
 
-export function footprint(row: Pick<RowSetup, 'x' | 'z' | 'bays'>): GroundRect {
+export function footprint(row: Pick<RowSetup, 'x' | 'z' | 'bays'>, width: number): GroundRect {
   const half = (row.bays * BAY_LENGTH) / 2;
   return {
-    minX: row.x - PANEL_WIDTH / 2,
-    maxX: row.x + PANEL_WIDTH / 2,
+    minX: row.x - width / 2,
+    maxX: row.x + width / 2,
     minZ: row.z - half,
     maxZ: row.z + half,
   };
@@ -71,28 +83,30 @@ const grow = (r: GroundRect, x: number, z: number): GroundRect => ({
 
 /** Why a row cannot stand where it is, or null when it can. */
 export function placeProblem(row: RowSetup, rows: RowSetup[], layout: SiteLayout): string | null {
-  const spot = footprint(row);
+  const { width } = layout.tracker;
+  const spot = footprint(row, width);
   const { outline, road, yard } = layout.site;
   if (!holdsRect(outline, grow(spot, 1, 1))) return 'That is too close to the fence.';
   if (rectsTouch(spot, grow(road, 0, 0.8))) return 'The track has to stay free.';
   if (rectsTouch(spot, yard)) return 'The farmyard is there.';
   const open = layout.zones.find((z) => !z.underPanels && z.strips.some((s) => rectsTouch(spot, s)));
   if (open) return `${open.name} stays without panels, to compare with.`;
-  const side = (CLOSEST_ROWS - PANEL_WIDTH) / 2 - 0.001;
+  const side = SIDE_GAP / 2 - 0.001;
   const near = rows.find(
-    (r) => r.id !== row.id && rectsTouch(grow(spot, side, END_GAP / 2), grow(footprint(r), side, END_GAP / 2)),
+    (r) => r.id !== row.id && rectsTouch(grow(spot, side, END_GAP / 2), grow(footprint(r, width), side, END_GAP / 2)),
   );
   return near ? `Too close to row ${near.id}.` : null;
 }
 
 /** Free ground beside a row, in metres to the middle of the next row; null when there is none. */
 export function gapsBeside(row: RowSetup, rows: RowSetup[]): { west: number | null; east: number | null } {
-  const me = footprint(row);
+  // Only north and south matter here, so any width will do.
+  const me = footprint(row, 1);
   let west: number | null = null;
   let east: number | null = null;
   for (const other of rows) {
     if (other.id === row.id) continue;
-    const it = footprint(other);
+    const it = footprint(other, 1);
     if (it.minZ >= me.maxZ || it.maxZ <= me.minZ) continue;
     const dx = other.x - row.x;
     if (dx > 0 && (east === null || dx < east)) east = dx;
@@ -134,6 +148,7 @@ export function placeForRow(like: RowSetup, rows: RowSetup[], layout: SiteLayout
  * of the space there is.
  */
 export function evenRows(layout: SiteLayout, pitch: number, height: number, tilt: Tilt = 'sun'): RowSetup[] {
+  const { width } = layout.tracker;
   const strips = layout.zones.filter((z) => z.underPanels).flatMap((z) => z.strips);
   const rows: RowSetup[] = [];
   for (const north of [true, false]) {
@@ -149,7 +164,7 @@ export function evenRows(layout: SiteLayout, pitch: number, height: number, tilt
     const first = (all.minX + all.maxX) / 2 - ((count - 1) * pitch) / 2;
     for (let i = 0; i < count; i++) {
       const x = Math.round((first + i * pitch) * 100) / 100;
-      const under = side.filter((s) => s.minX < x + PANEL_WIDTH / 2 && s.maxX > x - PANEL_WIDTH / 2);
+      const under = side.filter((s) => s.minX < x + width / 2 && s.maxX > x - width / 2);
       if (!under.length) continue;
       const from = Math.max(...under.map((s) => s.minZ)) + 1;
       const to = Math.min(...under.map((s) => s.maxZ)) - 1;

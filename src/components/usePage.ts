@@ -1,3 +1,4 @@
+import { say } from '../i18n/language';
 import { useEffect, useRef } from 'react';
 
 /** For a page that covers the whole app. Give the ref to its close button. */
@@ -10,7 +11,7 @@ export function usePage(title: string, onClose: () => void) {
     app.inert = true;
     closer.current?.focus();
     const usual = document.title;
-    document.title = title;
+    document.title = say(title);
     const onKey = (e: KeyboardEvent) => {
       // A window on top of the page closes first.
       if (e.key === 'Escape' && !document.querySelector('dialog[open]')) onClose();

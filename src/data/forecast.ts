@@ -118,6 +118,19 @@ export function daysOf(f: Forecast, today: string): ForecastDay[] {
   });
 }
 
+/** Gusts in this hour, or null when the forecast does not reach it. */
+export function gustNow(f: Forecast, now: string, timeZone: string): number | null {
+  const { date, minutes } = siteClock(now, timeZone);
+  const i = f.time.indexOf(`${date}T${formatClock(Math.floor(minutes / 60) * 60)}`);
+  return i < 0 ? null : f.gust[i];
+}
+
+/** Rain on one whole day in mm, or null when the forecast does not have it. */
+export function rainOn(f: Forecast, date: string): number | null {
+  const hours = f.time.flatMap((t, i) => (t.startsWith(date) ? [f.rain[i]] : []));
+  return hours.length < 20 ? null : hours.reduce((s, v) => s + v, 0);
+}
+
 /** The first hour from now with gusts above the limit, looking some hours ahead. */
 export function strongWind(f: Forecast, now: string, timeZone: string, limit: number, ahead: number): { time: string; gust: number } | null {
   const { date, minutes } = siteClock(now, timeZone);

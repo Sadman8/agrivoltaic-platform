@@ -146,13 +146,36 @@ export class MaterialSet {
     });
   }
 
-  for(model: Model, foliage?: { leaf?: THREE.Material; card?: THREE.Material }): THREE.Material | THREE.Material[] {
+  private openCells: THREE.MeshStandardMaterial | null = null;
+
+  /** Cells that stand apart: two of every five strips are clear glass, for the eye and for the shadow. */
+  private seeThroughCells(): THREE.MeshStandardMaterial {
+    if (this.openCells) return this.openCells;
+    const picture = this.textures.cells.image as HTMLImageElement;
+    const canvas = document.createElement('canvas');
+    [canvas.width, canvas.height] = [picture.width, picture.height];
+    const ctx = canvas.getContext('2d')!;
+    ctx.drawImage(picture, 0, 0);
+    const [half, column] = [canvas.width / 2, canvas.width * 0.0403];
+    for (const from of [0.0124 * canvas.width, half + 0.0055 * canvas.width]) {
+      for (let i = 2; i < 12; i += 5) ctx.clearRect(from + i * column, 0, column * 2, canvas.height);
+    }
+    const map = new THREE.CanvasTexture(canvas);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.anisotropy = this.textures.cells.anisotropy;
+    this.openCells = new THREE.MeshStandardMaterial({ map, color: '#7a7f8a', roughness: 0.13, alphaTest: 0.5 });
+    return this.openCells;
+  }
+
+  for(model: Model, looks?: { leaf?: THREE.Material; card?: THREE.Material; seeThrough?: boolean }): THREE.Material | THREE.Material[] {
     const list = model.slots.map((slot) => {
       if (slot === 'leaf' || slot === 'card') {
-        const m = foliage?.[slot];
+        const m = looks?.[slot];
         if (!m) throw new Error(`This model needs a ${slot} material`);
         return m;
       }
+      if (slot === 'cells' && looks?.seeThrough) return this.seeThroughCells();
       return this.fixed[slot];
     });
     return list.length > 1 ? list : list[0];
@@ -165,5 +188,7 @@ export class MaterialSet {
 
   dispose(): void {
     for (const m of Object.values(this.fixed)) m.dispose();
+    this.openCells?.map?.dispose();
+    this.openCells?.dispose();
   }
 }

@@ -6,11 +6,35 @@ This web app shows such a field as a flat 2D map and as a detailed 3D scene. You
 
 You can also plan with it: change every row of panels, let the app look for a good layout, work out the money, compare designs and walk through the field.
 
-And you can look after a field from far away: a control panel for the pump and the panels, a pest watch, and a page that makes reports. **These run in test mode.** No machine, sensor or camera is connected yet, so nothing on real land moves. [What real control needs](#from-test-mode-to-real-control) is listed below, with a buying list.
+It works in **English and Bangla**, on a computer and on a phone.
+
+And you can practise looking after a field from far away: a control panel for the sensors, the panels and the pumps, a pest watch, and a page that makes reports. **These run in test mode.** No machine, sensor or camera is connected yet, so nothing on real land moves. [What real control needs](#from-test-mode-to-real-control) is listed below, with a buying list.
 
 It starts with two made-up sample fields, one in Spain and one in Tetulia, Bangladesh. You can put fields of your own anywhere in Bangladesh on a map of the real Earth, with the real buildings around them in 3D. What the shade does to each crop comes from published field trials, listed on the Research page. All readings are calculated by the app, not measured by real sensors.
 
 ## What is new
+
+- **Control panel with everything in one place** (test mode): every sensor on and off, pull data, history and your own limits; solar on and off for each row; cleaning pump; a valve for each crop; own rules; one-press modes; lights, cameras, gate and siren; an emergency stop and a PIN lock. See [Control panel](#control-panel).
+- **Parts list with costs**, counted from the design.
+- **Customer list**, with the fields and offers of each customer.
+- **Guided tour** to show the app to a customer.
+- **Best crops for this land**, **soil** and **past storms** at a place.
+- **Panel type:** normal, glass on both sides, or panels that let light through.
+- **Own power:** how much of the power homes, a pump or a cold store use themselves, and what a battery adds.
+- **Clean air number:** how much CO₂ the field keeps out of the air.
+- **On the phone:** install the app, open it without internet, keep a backup file, and see the panels on your real land through the camera.
+
+Added before that:
+
+- **Bangla:** one button at the top switches the whole app between English and Bangla.
+- **Customer offer:** a sheet with your logo, the customer's name, a 3D picture, the power, the harvest and the price, to print or save as a PDF.
+- **Share by link:** send a field to someone else in one link.
+- **Two or three crops a year** on the same beds.
+- **Water need, pump and battery:** how much water the crops need, and which solar pump, battery and tank fit.
+- **Work list:** what to do on which day, with a file for the calendar of your phone.
+- **On the Earth map:** set the real number of floors of a building, measure land in bigha, see past floods, and the distance to the power line.
+
+Added before that:
 
 - **Earth map:** the whole Earth as a globe, with Bangladesh marked. Fly in, see the real buildings in 3D and put a field where you want it.
 - **Real surroundings in the 3D field:** the real houses, roads, rivers, ponds and woods stand around it, and tall buildings take light from the panels and the crops.
@@ -52,6 +76,7 @@ If `npm run build` crashes on Windows with "lib.d.ts does not exist", the folder
 ## How to use it
 
 - **The field name** (top left) is a menu. It switches between fields and adds new ones.
+- **বাংলা / English** (top) switches the language.
 - **2D, 3D** (top right) switches the view.
 - **The time control** (bottom) has two settings:
   - *Day* moves through the hours. The white line is the real path of the sun for the chosen date. Drag the sun, or press play to run through the day.
@@ -83,6 +108,24 @@ Your changes to the sample fields are kept too. Use Undo to take them back, or "
 
 All your fields are **pins** on this map. Click one to open it, or to move it if it is your own.
 
+### Measure land in bigha
+
+Press "Measure land in bigha", zoom in and click the corners of your land. Drag a corner to move it. The panel shows bigha, katha, decimals, hectares, square metres and the length of a fence around it. One bigha is counted as 33 decimals (1,335 m²) and one katha as a twentieth of that; some districts count differently. "Make a field of this land" turns the shape into a field. A yard for the water tank and the machines stands beside it.
+
+This measures on a map, so it can be off by some metres. It is no replacement for a land survey.
+
+### Set the real floors of a building
+
+Zoom in, click a building and type how many floors it really has. The 3D view and the shade on your field then use that number, at about 3 m a floor. It is kept in your browser.
+
+### Flood check
+
+For each place the app says in how many years water stood there, from satellites, 1984 to 2024. "Past floods" paints this on the map in blue. Clouds hide many short monsoon floods, and a wet rice field can look like water, so ask the neighbours too. The data is made coarser for this app and covers Bangladesh only.
+
+### Distance to the power line
+
+The app shows the nearest power line and the nearest substation in a straight line, with the voltage if the map knows it. "Power lines" draws them. They come from OpenStreetMap, copied on 29 December 2026. Small village lines are mostly missing there. Only the power company can say whether you may connect.
+
 ### What is real and what is not
 
 | Part | Where it comes from |
@@ -99,7 +142,7 @@ All your fields are **pins** on this map. Click one to open it, or to move it if
 
 The shade of buildings uses these heights, so it is a rough guess too. Measure the tall buildings close to a real field before you build there.
 
-To check a place, find one you know on the Earth map and compare it with [openstreetmap.org](https://www.openstreetmap.org).
+If you know how many floors a building has, [set them](#set-the-real-floors-of-a-building). To check a place, find one you know on the Earth map and compare it with [openstreetmap.org](https://www.openstreetmap.org).
 
 Not every house, path or pond is on the map. "No houses, roads or water on the map here" does not mean that the land is free, or that you may build on it. Go and look, and ask who owns it.
 
@@ -127,11 +170,30 @@ The strip at the top shows all the panels of the row. Dirty panels, hot spots an
 **Control** is the second button at the right (above the field on a phone). It works for every field.
 
 - **Needs attention** lists the warnings: "Now", "Soon" or "When you can". The number on the Control button shows how many need a look now or soon.
-- **Water pump** starts and stops by hand or at set times every day. It always stops by itself, after 30 minutes unless you choose another time. It does not start while the water is too salty for the crops or the field is flooded, and it stops if that happens while it runs. You can switch off the salt rule.
-- **Water and salt** shows the soil moisture of each crop, the depth of water on the field and the salt in the water. Move the pretend sensors to try the warnings.
-- **Panel tilt** lets the panels follow the sun, lie flat or hold an angle. The 3D view, the power and the shade follow at once. They can also lie flat by themselves when the forecast shows strong wind in the next three hours. You put them back yourself.
 - **Weather this week** comes from Open-Meteo, after you press "Get the forecast".
-- **History** keeps the last 200 changes, with the time and the name.
+
+The page has eight parts:
+
+| Part | What you can do there |
+| --- | --- |
+| Overview | The main switches, the warnings, the weather, and six **modes** that set everything with one press: Normal, Storm, Harvest day, Cleaning day, Night, Away |
+| Sensors | Turn each sensor or all of them on and off, **pull data now**, choose how often they send, see a day, a week or a month as a line, download it for Excel, and set your own lowest and highest value |
+| Solar | Turn the solar off and on, for the whole field or for single rows. Tilt a row or a group by itself. Choose who gets the power first: the farm, the battery or the grid |
+| Watering | Start and stop the pump, water one crop through its own **valve**, set watering times, or let the app water when the soil gets too dry |
+| Cleaning | Wash all rows or some of them, on set days or when dust costs too much. A row is off while it is washed |
+| Lights and gate | Lights, three cameras, the gate, the siren and the PIN lock |
+| Own rules | "If the wind is above 60 km/h, then lay the panels flat". Up to 12 rules |
+| History | The last 200 changes, with the time and the name |
+
+**Emergency stop** is always at the bottom. It turns off the solar and all pumps and lays the panels flat. Nothing can start again until you release it, and even then everything stays off until someone turns it on.
+
+**The safety stops come first.** The pump does not start, by hand or by a rule, while the field is flooded or the water is too salty for the crops, and it stops if that happens while it runs. You can switch off the salt stop. If the depth or salt sensor is turned off, the pump no longer starts by itself. Washing stops when the water would leave marks on the glass.
+
+**A switch does not make panels safe to touch.** In daylight the panels and their cables always carry a dangerous voltage. Only an electrician should work on them.
+
+**The PIN lock is a light lock**, not a login. Without the PIN a worker can use the emergency stop, the pump, the valves, washing, the lights and the siren, and pull data. Everything else asks for the PIN, which then counts for 10 minutes. It stops wrong presses, but someone who knows computers can get past it. If you forget it, save a backup file, clear the data of this website in your browser and open the backup again; the PIN is not in the backup.
+
+Some numbers are our own estimates: dust costs 0.2% more power each day, washing takes 2 minutes a row and 2 litres a panel, and an hour of water makes the soil 6% wetter. The sensor history from before you first used the page is an example worked out by the app.
 
 The app works only while it is open. When you open it again, it works out what the watering times would have done since then, for a week at most. A real control box on the land would keep going by itself.
 
@@ -152,6 +214,65 @@ The app works only while it is open. When you open it again, it works out what t
 
 For the three diseases, two such days in a row count as "High". The two insects never go above "Watch", because warmth alone does not say enough. Only the late blight rule has the limits of its source. The other limits are ours, and we read those four sources only in summaries. Ask a plant expert to check the rules before anyone relies on them.
 
+## Two or three crops a year
+
+Click a crop, or open the form of your own field, and press **Grow another crop after it**. The app looks for the best planting day in the time that is left, with at least a week between the crops to clear the beds. If there is no good time left, it says so. The season line, the 3D view, the harvest, the water and the money all count every crop of the year.
+
+## Water and pump
+
+**Water** shows how much water the crops need in each month, how much of it the shade saves, and what to ask a supplier for: how much the pump must give, its motor, the panels for it, a battery and a tank. Say how you water, how high the water is lifted and how many days without sun you want to get through. Turn on real past weather there to count the rain; without it the need looks too high in wet months.
+
+| Step | Where the numbers come from |
+| --- | --- |
+| Water that short grass would use | Hargreaves formula, [FAO paper 56](https://www.fao.org/4/x0490e/x0490e07.htm) |
+| Number for each crop and its age | [FAO paper 56, table 12](https://www.fao.org/4/x0490e/x0490e0b.htm). Ginger and turmeric are not in it, so they count as other root crops |
+| Rain that helps, and extra water for rice | [FAO, irrigation water needs](https://www.fao.org/4/s2022e/s2022e08.htm) |
+| Water lost on the way: furrows 60%, sprinklers 75% and drip lines 90% reach the roots | [FAO, irrigation scheduling](https://www.fao.org/4/t7202e/t7202e08.htm) |
+| Water saved by shade | Our own estimate: 70% of the water use follows the sunlight |
+
+These are estimates for a usual year. Let the supplier check the pump before you buy it.
+
+## Work list
+
+**Work list** puts the jobs in order: get the beds ready, plant, water, look for pests, clean the panels, harvest. The days come from your crops. Tick a job when it is done, and add your own. "Save for your phone calendar" makes a file with the next 90 days; open it on your phone and its calendar reminds you at 7 in the morning. The file does not change by itself when the design changes later.
+
+## Best crops, soil and storms
+
+- **Best crops** tries every crop below the panels of this field, on its best planting day, and puts them in order: most money first, or least lost to shade first.
+- **Soil** on the Earth map says what kind of soil a place has, how sour it is and how well it holds water. It comes from [SoilGrids by ISRIC](https://soilgrids.org), a worldwide estimate, so have a sample tested before you plant.
+- **Storms** on the Earth map lists the cyclones since 1980 whose middle passed within 100 km. It comes from NOAA's IBTrACS list. The wind is the one near the middle of the storm, not at your field.
+
+## Panels, parts and own power
+
+- **Panel type**, under Best layout, changes the power, the light on the crops, the look in 3D and the parts list.
+- **Parts list** counts the panels, posts, tubes, motors, inverters and cable. Type your prices and use the sum in the customer offer. It is a first count, not a plan to build from.
+- **Own power** works out hour by hour how much power homes, the pump and a cold store use straight from the panels, from a battery and from the grid.
+- **Clean air:** the power times what the grid of that country gives off, less 48 g for each kWh for making the panels. The grid numbers are for 2025, from [Ember and Our World in Data](https://ourworldindata.org/grapher/carbon-intensity-electricity).
+
+## Customers and the tour
+
+**Customers** keeps names, phone numbers, notes and how far each one is, together with their field. It stays in your browser. **Tour** walks through the app in ten steps.
+
+## On the phone
+
+- **Install:** open the field menu and press "Install the app". It then has its own button on the phone and opens without internet. Maps and forecasts still need internet.
+- **Backup file:** saves your fields, designs, prices, offers, customers, work list, control panel and photos in one file, to open on another phone or computer. The file is not locked and holds names and places, so keep it safe.
+- **See it on your real land:** stand on your land and look at the panels through the camera. The place can be off by several metres and the direction by some degrees. The picture stays on the phone. We tried this only with a pretend camera on a computer, **not yet on a real phone**.
+
+## Customer offer
+
+**Offer** makes a sheet for a customer. Type your name, add your logo, the customer, your price and how long the offer stands, then press "Print or save as PDF". The picture shows the field the way you left it in 3D. The sheet says when it still uses example prices, and that the numbers are estimates. Put in your own prices under Money first.
+
+## Share a field
+
+Open the field menu and press **Share this field by link**. The design is inside the link itself; it is not kept on a server. The other person gets a copy of their own. Your prices, offers and work list are not in it. Anyone who has the link can see exactly where the land is, so send it only to people who may know.
+
+## Bangla
+
+The button at the top switches every page, the warnings, the reports, the customer offer and the calendar file. Names on the map, titles of studies and the names of map makers stay as they are.
+
+**A Bangla speaker should read the words before you sell the app**, above all the pest, water and money parts. They were written with the help of an AI. All of them stand in one list, `src/i18n/bn.ts`, one line for each text: English on the left, Bangla on the right. A text that is missing from the list shows in English.
+
 ## Reports
 
 **Reports** has six parts: Overview, Power, Crops, Seasons, Money and Problems. "Print or save as PDF" puts all six in one file, on white paper.
@@ -171,7 +292,7 @@ To control a real field, the project still needs three things that are not in th
 2. **A small server** that passes messages between the app and the box, and keeps the history.
 3. **Accounts with a login**, so that only the owner can press the buttons and customers never see each other's fields.
 
-The rules are ready in `src/data/control.ts`: `apply` takes one command and gives back the new state, so a real box can take its place.
+The rules are ready in `src/data/controlDo.ts`: `apply` takes one command and gives back the new state, so a real box can take its place.
 
 ### Buying list for one field
 
@@ -188,13 +309,33 @@ The rules are ready in `src/data/control.ts`: `apply` takes one command and give
 | Power meter for each row, or inverters that report each row | Finds weak rows | A sensor on every panel costs too much for most farms |
 | Sticky traps, and one trap camera to try | Counts insects | It makes mistakes; start with cards counted by hand |
 | Entry camera with a SIM card and a small solar panel | People and animals at the gate | Put up a sign that a camera is watching |
+| Valves with a motor, one for each crop | Water for one crop at a time | They should close by themselves when the power fails |
+| Switch that cuts the solar power, for each inverter | Solar off from far away, and the emergency stop | An electrician must choose and fit it. Add a real red button on the land too |
+| Washing robot or spray line, with its own pump and a dust sensor | Clean panels | Soft water only |
+| Gate lock, lights, siren | Night and animals | People must be able to get out without a key |
+
+The [four next steps](#the-four-next-steps) say in which order to build this.
 
 Start small: the control box, the pump starter, the soil sensors and the water sensors. Add the rest when those work well. Prices are not listed because we have not asked any shop yet.
 
 We left three things out on purpose: a sensor on every panel, live video all day (it uses a lot of mobile data) and spraying by itself, which is not safe without a person there.
 
+### The four next steps
+
+These need more than this app: a server, an account that you open yourself, or equipment. Nothing of them is built yet.
+
+| Step | What it gives | What it needs |
+| --- | --- | --- |
+| 1. Customer login | Each customer signs in and sees only their own fields, on every phone and computer | A server with a database, an account with a hosting company, a privacy text |
+| 2. Warnings on the phone | A message for a flood, a storm, salty water or a job, also when the app is closed | Step 1, and a small program on the server that looks at the weather every hour |
+| 3. Real sensors | Real numbers from the land in place of the pretend ones, and a pump that really starts | Step 1, the control box and sensors from the buying list, an electrician |
+| 4. AI helper | A customer asks a question in Bangla or English about their own field | Step 1, an account with an AI company, a limit on the cost for each customer |
+
+Start with the login: the other three need it. The plan, the database and a first privacy text are ready in [customer-login](customer-login/plan.md); nothing is connected yet. Until then the calendar file of the work list is a way to get reminders on the phone.
+
 ### Before you sell it
 
+- Let a Bangla speaker read the words, see [Bangla](#bangla).
 - The free Open-Meteo service is [for non-commercial use only](https://open-meteo.com/en/terms). Get one of their [paid plans](https://open-meteo.com/en/pricing) first. The street map pictures come from the public OpenStreetMap server, which has [its own rules for heavy use](https://operations.osmfoundation.org/policies/tiles/).
 - The Earth map uses the free [OpenFreeMap](https://openfreemap.org/) service. It allows business use but promises nothing about being online. With many customers, run your own copy or pay a map provider. Keep the names of the map makers on the screen; the licences ask for it.
 - Try it on one real field for a whole season and compare the numbers.
@@ -213,7 +354,7 @@ Click a solar panel, in 3D or on the map, and choose **Whole row**. Then you can
 
 Power, shade, light and growth are worked out again at once. A row cannot stand outside the fence, on the track, or less than 5.2 m from the next row; the app says so when you try.
 
-**Undo and redo** are at the top, or press Ctrl+Z and Ctrl+Y. They cover rows and planting days. The steps are forgotten when you open another field or reload the page, but the design itself is saved.
+**Undo and redo** are at the top, or press Ctrl+Z and Ctrl+Y. They cover rows, crops and planting days. The steps are forgotten when you open another field or reload the page, but the design itself is saved.
 
 ## Planning tools
 
@@ -263,9 +404,9 @@ To change or delete a field, open the menu and press **Edit** next to its name. 
 
 ## What is saved, and what goes over the internet
 
-Fields, designs, prices, the control panel, the photo diary and the weather are saved in your browser on this computer only. Clearing the browser's data deletes them. Removing a field also removes its history and diary. The app has no server of its own, so two people on two computers do not see the same control panel. It uses the internet for these things:
+Fields, designs, prices, offers, your logo, customers, the work list, floors you counted, the control panel with its PIN, the photo diary and the weather are saved in your browser on this computer only. Clearing the browser's data deletes them. Removing a field also removes its history and diary. The app has no server of its own, so two people on two computers do not see the same control panel. It uses the internet for these things:
 
-- **The Earth map and the real surroundings** from OpenFreeMap. Their server can see which area you look at and where your field is, to about 2 km. The surroundings load by themselves when you open a field, except the Vega demo field; switch them off under Layers. The heights and borders are part of the app.
+- **The Earth map and the real surroundings** from OpenFreeMap. Their server can see which area you look at and where your field is, to about 2 km. The surroundings load by themselves when you open a field, except the Vega demo field; switch them off under Layers. The heights, borders, floods, power lines, soil and storms are part of the app.
 - **Satellite photos** from Esri, only with your own key.
 - **Street map pictures** from OpenStreetMap, for the street map in 2D and for drawing a field. Their server can see which area you look at.
 - **Real past weather** from Open-Meteo, as described above.
@@ -422,6 +563,7 @@ The groups are `plants` (the first six crops), `crops` (the other seven), `hardw
 | Power of one panel | Sunlight on the tilted glass, less the part in the shade, the heat, the losses and the panel's own condition |
 | Money after 25 years | Yearly result × 25, less the building costs; same prices and harvest every year |
 | Salt limits | FAO tables ([1](https://www.fao.org/4/T0234E/T0234E03.htm), [2](https://www.fao.org/4/Y4263E/y4263e0e.htm)); eggplant and garlic are worked out from their soil values. None for ginger and turmeric |
+| Water for the crops | See [Water and pump](#water-and-pump) |
 | Growth and harvest | Light, warmth and the shade curves added up day by day, as described above |
 | Plant health (NDVI) | 0.15 for bare soil, rising to a sample value for each crop as the leaves cover the bed |
 
@@ -450,11 +592,35 @@ src/
 │   ├── houseHeights.ts       Heights of houses
 │   ├── surroundings.ts       The real map around one field
 │   ├── placeCheck.ts         What is in the way of a field
+│   ├── squareFiles.ts        Reads the small map files that come with the app
+│   ├── houseFloors.ts        Floors of buildings that someone counted
+│   ├── landSize.ts           Bigha, katha and decimals
+│   ├── floods.ts             In how many years water stood at a place
+│   ├── powerGrid.ts          Nearest power line and substation
+│   ├── turns.ts              Two or three crops a year on the same beds
+│   ├── water.ts              Water need, pump, battery and tank
+│   ├── work.ts               The work list and the calendar file
+│   ├── offer.ts              What stands in a customer offer
+│   ├── share.ts              Puts a field into a link, and reads it again
 │   ├── results.ts            Yearly power, harvest, land score and money of a design
 │   ├── layoutFinder.ts       Tries many layouts and picks the best
 │   ├── realWeather.ts        Gets past weather from Open-Meteo
 │   ├── forecast.ts           Gets the forecast from Open-Meteo
-│   ├── control.ts            The control panel: commands, watering times, safety stops
+│   ├── control.ts            The control panel: its state, the safety stops and the words
+│   ├── controlDo.ts          Carries out commands, watering times, washing, rules and modes
+│   ├── controlKeep.ts        Keeps the control panel in the browser
+│   ├── sensors.ts            All sensors, their history and the file for Excel
+│   ├── powerFlow.ts          Where the solar power goes: farm, battery or grid
+│   ├── pin.ts                The PIN lock
+│   ├── panelTypes.ts         Three types of panel in three sizes
+│   ├── parts.ts              Counts the parts of a design
+│   ├── ownPower.ts           Power used on the spot, and what a battery adds
+│   ├── cleanAir.ts           CO₂ kept out of the air
+│   ├── bestCrops.ts          Tries every crop on this field
+│   ├── soil.ts               Soil at a place
+│   ├── storms.ts             Cyclones near a place
+│   ├── customers.ts          The customer list
+│   ├── backup.ts             The backup file
 │   ├── alerts.ts             All warnings in one list, the most urgent first
 │   ├── pestRisk.ts           On which days the weather helps a pest
 │   ├── diary.ts              Keeps the photo diary in the browser
@@ -466,6 +632,8 @@ src/
 │   └── weather.ts            Sunlight, clouds, temperature, humidity
 ├── store/
 │   ├── usePlatformStore.ts   Shared state for the whole app
+│   ├── useKept.ts            Keeps small things in the browser: offers, work, water
+│   ├── useInstall.ts         Installing the app on a phone
 │   └── useControlStore.ts    State of the control panel and the forecast
 ├── geo/
 │   ├── projection.ts         Longitude/latitude to metres and back
@@ -473,6 +641,10 @@ src/
 │   ├── sunPosition.ts        Sun position and the field's local time
 │   ├── skyline.ts            Shade of buildings
 │   └── shadeModel.ts         Panel tilt, shade and the daily light map
+├── i18n/
+│   ├── bn.ts                 Every text in Bangla
+│   ├── translate.ts          Finds the Bangla for a text
+│   └── language.ts           Swaps the words on the page
 ├── maps/
 │   ├── EarthMap.ts           The globe with Bangladesh, 3D houses and pins
 │   ├── placePainter.ts       Paints the real roads, water and woods on the ground
@@ -485,6 +657,7 @@ src/
 │   ├── SceneManager.ts       Runs the 3D scene
 │   ├── CameraRig.ts          Camera movement and smooth flights
 │   ├── Walker.ts             Walking at eye level
+│   ├── OnLand.ts             The field on your real land, through the camera
 │   ├── LightingRig.ts        Sun, sky, clouds and shadows
 │   ├── assets.ts             Loads the models and pictures
 │   ├── materials.ts          How soil, leaves, glass and metal react to light
@@ -493,14 +666,22 @@ src/
 │   ├── PerformanceMonitor.ts Lowers resolution and detail if drawing is slow
 │   ├── houseTextures.ts      Walls, windows and tin roofs
 │   └── builders/             Land and trees, real surroundings, farmyard, solar panels, crops, sensors
-├── components/               Earth map, field menu and form, map drawing, dashboard, ribbons, layers, row editor, planning tools, control panel, pest watch, reports, research page
+├── components/               Earth map, field menu and form, map drawing, dashboard, ribbons, layers, row editor, planning tools, control panel, pest watch, water, work list, offer, reports, research page
 └── types/platform.ts         The shape of all the data
 public/
 ├── bangladesh.json           Border, districts and upazilas
 ├── heights/                  Estimated heights of buildings, in small squares
+├── water/                    Years with water, in small squares
+├── power.json                Power lines and substations
+├── soil.bin                  Soil in small squares
+├── storms.json               Cyclones near Bangladesh since 1980
+├── manifest.webmanifest      Name and pictures for installing the app
+├── icons/                    Those pictures
 ├── models/                   3D models made in Blender
 └── textures/                 Pictures for soil, leaves, solar cells and more
 tools/blender/                The scripts that make both
+offline.ts                    Makes the app open without internet
+customer-login/               Plan, database and privacy text for the login
 ```
 
 ## Use the exact layout of a real farm
@@ -527,4 +708,4 @@ Two things differ from the document on purpose. It describes a split view with t
 
 ## Built with
 
-React, TypeScript, Vite, Tailwind CSS, Three.js, MapLibre GL JS, Zustand, SunCalc and Blender. The typefaces are IBM Plex Sans and IBM Plex Mono, and the icons are from Lucide. The look follows our Aeolus AI project. Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, from [OpenFreeMap](https://openfreemap.org/) with the [OpenMapTiles](https://www.openmaptiles.org/) layout. Building heights: Google [Open Buildings 2.5D Temporal](https://sites.research.google/gr/open-buildings/temporal), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), made coarser for this app. Borders: Bangladesh Bureau of Statistics and OCHA by way of [geoBoundaries](https://www.geoboundaries.org), [CC BY 3.0 IGO](https://creativecommons.org/licenses/by/3.0/igo/), simplified, with district names in their current spelling. Past weather data by [Open-Meteo.com](https://open-meteo.com/).
+React, TypeScript, Vite, Tailwind CSS, Three.js, MapLibre GL JS, Zustand, SunCalc and Blender. The typefaces are IBM Plex Sans, IBM Plex Mono and Noto Sans Bengali, and the icons are from Lucide. The look follows our Aeolus AI project. Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, from [OpenFreeMap](https://openfreemap.org/) with the [OpenMapTiles](https://www.openmaptiles.org/) layout. Building heights: Google [Open Buildings 2.5D Temporal](https://sites.research.google/gr/open-buildings/temporal), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), made coarser for this app. Power lines: OpenStreetMap contributors, [ODbL](https://opendatacommons.org/licenses/odbl/); the file `public/power.json` may be used under the same licence. Past floods: [Global Surface Water](https://global-surface-water.appspot.com/), Source: EC JRC/Google, made coarser for this app; see Pekel and others, [High-resolution mapping of global surface water and its long-term changes](https://doi.org/10.1038/nature20584), Nature 540, 418-422 (2016). Borders: Bangladesh Bureau of Statistics and OCHA by way of [geoBoundaries](https://www.geoboundaries.org), [CC BY 3.0 IGO](https://creativecommons.org/licenses/by/3.0/igo/), simplified, with district names in their current spelling. Soil: [SoilGrids 2.0](https://soilgrids.org) by ISRIC, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), made coarser for this app. Storms: NOAA's International Best Track Archive for Climate Stewardship (IBTrACS) data, accessed on 2026-12-29, [doi:10.25921/82ty-9e16](https://doi.org/10.25921/82ty-9e16). Grid CO₂: Ember (2026), by way of [Our World in Data](https://ourworldindata.org/grapher/carbon-intensity-electricity), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). CO₂ for making panels: [IPCC, 2014, annex III](https://www.ipcc.ch/site/assets/uploads/2018/02/ipcc_wg3_ar5_annex-iii.pdf). Past weather data by [Open-Meteo.com](https://open-meteo.com/).

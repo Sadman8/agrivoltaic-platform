@@ -1,5 +1,5 @@
-import type { PanelRow } from '../types/platform';
-import { BAY_LENGTH, PANEL_WIDTH } from './panels';
+import type { PanelRow, Running } from '../types/platform';
+import { BAY_LENGTH, MODEL_WIDTH } from './panels';
 import { hash01 } from './weather';
 
 /**
@@ -52,9 +52,20 @@ function faultsOf(siteId: string, row: PanelRow): Record<number, PanelFault> {
 }
 
 const known = new WeakMap<PanelRow, PanelCondition[]>();
+const clean = new WeakMap<PanelRow, PanelCondition[]>();
 
-/** The condition of every panel in a row. Together they give the power of the whole row. */
-export function conditionsOf(siteId: string, row: PanelRow): PanelCondition[] {
+/**
+ * The condition of every panel in a row. Together they give the power of the whole row, or a little
+ * more once its dirty panels were washed.
+ */
+export function conditionsOf(siteId: string, row: PanelRow, washed = false): PanelCondition[] {
+  if (washed && hasDirt(siteId, row)) {
+    const before = clean.get(row);
+    if (before) return before;
+    const list = conditionsOf(siteId, row).map((p): PanelCondition => (p.fault === 'dirty' ? { fault: 'none', health: p.health / KEPT.dirty } : p));
+    clean.set(row, list);
+    return list;
+  }
   const before = known.get(row);
   if (before) return before;
   const faults = faultsOf(siteId, row);
@@ -70,6 +81,18 @@ export function conditionsOf(siteId: string, row: PanelRow): PanelCondition[] {
   return list;
 }
 
+export const hasDirt = (siteId: string, row: PanelRow): boolean => conditionsOf(siteId, row).some((p) => p.fault === 'dirty');
+
+/** What a row makes compared with the design, after dust, washing and the switch. */
+export function gainOf(siteId: string, row: PanelRow, running: Running | null): number {
+  if (!running) return 1;
+  if (running.off.includes(row.id)) return 0;
+  const dust = 1 - (running.dust[row.id] ?? 0);
+  if (!running.washed.includes(row.id) || !hasDirt(siteId, row)) return dust;
+  const sum = conditionsOf(siteId, row, true).reduce((s, p) => s + p.health, 0);
+  return (dust * sum) / (row.health * row.moduleCount);
+}
+
 export const isEast = (panel: number): boolean => panel % 2 === 0;
 
 /** The panel at a point beside the middle of its row, both in metres. */
@@ -79,10 +102,10 @@ export function panelAt(row: Pick<PanelRow, 'bays'>, dx: number, dz: number): nu
 }
 
 /** Where the middle of a panel is, measured from the middle of its row while that lies flat. */
-export function panelOffset(row: Pick<PanelRow, 'bays'>, panel: number): { dx: number; dz: number } {
+export function panelOffset(row: Pick<PanelRow, 'bays'>, panel: number, width = MODEL_WIDTH): { dx: number; dz: number } {
   const bay = Math.floor((panel - 1) / 2);
   return {
-    dx: ((isEast(panel) ? 1 : -1) * PANEL_WIDTH) / 4,
+    dx: ((isEast(panel) ? 1 : -1) * width) / 4,
     dz: (bay + 0.5 - row.bays / 2) * BAY_LENGTH,
   };
 }

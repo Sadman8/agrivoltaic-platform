@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CROPS } from '../../data/crops';
+import { turnsOf } from '../../data/turns';
 import { seededRandom } from '../../maps/groundPainter';
 import { COLORS } from '../../maps/layerSync';
 import { borderOf, rectsTouch } from '../../geo/shapes';
@@ -8,12 +9,12 @@ import type {
   CropZone,
   GroundRect,
   SiteLayout,
-  ZoneGrowth,
+  ZoneReading,
 } from '../../types/platform';
 import type { SceneAssets } from '../assets';
 import { HIDDEN, LodField, type Viewpoint } from '../LodField';
 import type { MaterialSet } from '../materials';
-import { postOffsets } from './SolarArrayBuilder';
+import { postOffsets } from '../../data/panels';
 
 const BED_SPACING = 1.4;
 /** Height of the raised beds above the paths between them. */
@@ -136,6 +137,9 @@ const bedsIn = (strip: GroundRect): number =>
 
 interface ZoneMeshes {
   zone: CropZone;
+  /** Beds, drip lines and plants of this crop; hidden while another crop has its turn here. */
+  holder: THREE.Group;
+  watering: LodField[];
   plants: LodField;
   /** Bamboo canes for beans; they stand at full height from planting day. */
   canes: LodField | null;
@@ -158,7 +162,6 @@ export class CropZoneBuilder {
   /** Invisible flat picking targets, one per zone, with the zone id in `userData`. */
   readonly pickTargets: THREE.Mesh[] = [];
   private readonly zones: ZoneMeshes[] = [];
-  private readonly extras: LodField[] = [];
   private readonly plantGroup = new THREE.Group();
   private readonly marker = new THREE.Group();
   private readonly markerBar = new THREE.BoxGeometry(1, 0.3, 1);
@@ -181,22 +184,32 @@ export class CropZoneBuilder {
     private readonly materials: MaterialSet,
   ) {
     const soil = materials.ground('soil', 1.1);
-    for (const zone of layout.zones) this.addZone(zone, soil);
+    for (const zone of layout.zones) {
+      this.addTargets(zone);
+      turnsOf(zone).forEach((turn, i) => this.addZone(turn, soil, i === 0));
+    }
 
     this.clearPosts();
     this.group.add(this.plantGroup, this.marker);
   }
 
-  private addZone(zone: CropZone, soil: THREE.Material): void {
+  private addZone(zone: CropZone, soil: THREE.Material, visible: boolean): void {
+    const holder = new THREE.Group();
+    holder.visible = visible;
     for (const strip of zone.strips) {
-      const { minX, maxX, minZ, maxZ } = strip;
       const ground = new THREE.Mesh(
         buildBeds(strip, PLANTING[zone.plant], bedsIn(strip)),
         soil,
       );
       ground.receiveShadow = true;
-      this.group.add(ground);
+      holder.add(ground);
+    }
+    this.group.add(holder);
+    this.addPlants(zone, holder);
+  }
 
+  private addTargets(zone: CropZone): void {
+    for (const { minX, maxX, minZ, maxZ } of zone.strips) {
       const target = new THREE.Mesh(
         new THREE.PlaneGeometry(maxX - minX, maxZ - minZ).rotateX(-Math.PI / 2),
         new THREE.MeshBasicMaterial({ visible: false }),
@@ -206,11 +219,9 @@ export class CropZoneBuilder {
       this.pickTargets.push(target);
       this.group.add(target);
     }
-    this.addPlants(zone);
-    this.addWatering(zone);
   }
 
-  private addPlants(zone: CropZone): void {
+  private addPlants(zone: CropZone, holder: THREE.Group): void {
     const { lines, spacing, size, detail, paddy } = PLANTING[zone.plant];
     const foot = (paddy ? PADDY_GROUND : BED_HEIGHT) - 0.012;
     const rnd = seededRandom(zone.id.charCodeAt(1) * 97);
@@ -278,9 +289,11 @@ export class CropZoneBuilder {
     }
     this.zones.push({
       zone,
+      holder,
+      watering: this.addWatering(zone),
       plants,
       canes,
-      water: paddy ? this.addWater(zone) : null,
+      water: paddy ? this.addWater(zone, holder) : null,
       fullSize: plants.snapshot(),
       vigour: Float32Array.from(vigour),
       blocked: new Uint8Array(matrices.length),
@@ -291,10 +304,18 @@ export class CropZoneBuilder {
   }
 
   /** Brings every plant to its size for the day; returns true if anything changed. */
-  setGrowth(growthOf: (zone: CropZone) => ZoneGrowth): boolean {
+  setGrowth(readingOf: (zone: CropZone) => ZoneReading): boolean {
     let changed = false;
     for (const entry of this.zones) {
-      const { standing, age, size } = growthOf(entry.zone);
+      const { growth, now } = readingOf(entry.zone);
+      const itsTurn = (now.turn ?? 0) === (entry.zone.turn ?? 0);
+      if (entry.holder.visible !== itsTurn) {
+        entry.holder.visible = itsTurn;
+        for (const field of entry.watering) field.group.visible = itsTurn;
+        changed = true;
+      }
+      const { age, size } = growth;
+      const standing = growth.standing && itsTurn;
       const key = `${standing},${age.toFixed(4)},${size.toFixed(4)}`;
       if (entry.grown === key) continue;
       entry.grown = key;
@@ -323,7 +344,7 @@ export class CropZoneBuilder {
   }
 
   /** Still water between the rice plants. */
-  private addWater(zone: CropZone): THREE.Group {
+  private addWater(zone: CropZone, holder: THREE.Group): THREE.Group {
     const water = new THREE.Group();
     for (const { minX, maxX, minZ, maxZ } of zone.strips) {
       const sheet = new THREE.Mesh(
@@ -334,13 +355,13 @@ export class CropZoneBuilder {
       sheet.receiveShadow = true;
       water.add(sheet);
     }
-    this.group.add(water);
+    holder.add(water);
     return water;
   }
 
   /** Black drip lines along the beds, fed by a header pipe at the road end. */
-  private addWatering(zone: CropZone): void {
-    if (PLANTING[zone.plant].paddy) return;
+  private addWatering(zone: CropZone): LodField[] {
+    if (PLANTING[zone.plant].paddy) return [];
     const drip = this.assets.models.get('drip')!;
     const pipe = this.assets.models.get('header')!;
     const tubes: THREE.Matrix4[] = [];
@@ -365,10 +386,12 @@ export class CropZoneBuilder {
     }
     const near = (model: typeof drip, until: number, at: THREE.Matrix4[]) =>
       new LodField([{ geometry: model.geometry, material: this.materials.for(model), until }], at);
-    for (const field of [near(drip, 24, tubes), near(pipe, 60, headers)]) {
-      this.extras.push(field);
+    const fields = [near(drip, 24, tubes), near(pipe, 60, headers)];
+    for (const field of fields) {
+      field.group.visible = !zone.turn;
       this.plantGroup.add(field.group);
     }
+    return fields;
   }
 
   /** Moves the free spots in the beds along with the posts. */
@@ -406,11 +429,12 @@ export class CropZoneBuilder {
 
   update(view: Viewpoint): void {
     if (!this.plantGroup.visible) return;
-    for (const { plants, canes } of this.zones) {
+    for (const { holder, plants, canes, watering } of this.zones) {
+      if (!holder.visible) continue;
       plants.update(view);
       if (canes?.group.visible) canes.update(view);
+      for (const field of watering) field.update(view);
     }
-    for (const field of this.extras) field.update(view);
   }
 
   /** Recolours each crop; returns true if any colour changed. */

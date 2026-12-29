@@ -12,8 +12,10 @@ import type {
 import { CROP_KINDS, CROPS } from './crops';
 import { LIMITS } from './limits';
 import { ROW_LIMITS } from './panels';
+import { isPanel } from './panelTypes';
 import { EXAMPLE_PRICES, isTaka } from './results';
 import { DEMO_ID, SAMPLES } from './siteApi';
+import { MOST_LATER } from './turns';
 
 /** Everything is kept in this browser only. */
 const FIELDS_KEY = 'agrivoltaic.fields';
@@ -86,11 +88,20 @@ const rowList = (value: unknown): value is RowSetup[] =>
   value.every(isRow) &&
   new Set(value.map((r) => r.id)).size === value.length;
 
+const isCrop = (v: unknown): v is CropKind => typeof v === 'string' && Object.hasOwn(CROPS, v);
+
+const laterCrops = (v: unknown): v is CropKind[][] =>
+  Array.isArray(v) &&
+  v.length <= 20 &&
+  v.every((list) => Array.isArray(list) && list.length <= MOST_LATER && list.every(isCrop));
+
 /** Fields saved by an earlier version have no rows or planting days of their own; that is fine. */
 const isDesign = (v: unknown): v is Design =>
   isObject(v) &&
   (v.rows === undefined || rowList(v.rows)) &&
-  (v.plantingDays === undefined || plantingDays(v.plantingDays));
+  (v.plantingDays === undefined || plantingDays(v.plantingDays)) &&
+  (v.laterCrops === undefined || laterCrops(v.laterCrops)) &&
+  (v.panel === undefined || isPanel(v.panel));
 
 const isShape = (value: unknown): boolean =>
   value === undefined ||
@@ -114,10 +125,21 @@ function isFieldSpec(value: unknown): value is FieldSpec {
     within(LIMITS.panelHeight, f.panelHeight) &&
     Array.isArray(f.crops) &&
     within(LIMITS.crops, f.crops.length) &&
-    f.crops.every((c) => typeof c === 'string' && Object.hasOwn(CROPS, c as CropKind)) &&
+    f.crops.every(isCrop) &&
     isShape(f.shape) &&
     isDesign(f)
   );
+}
+
+/** A field that came from somewhere else, under a new id. Only the parts the app knows are taken over. */
+export function fieldFrom(value: unknown, id: string): FieldSpec | null {
+  if (!isObject(value)) return null;
+  const { name, lat, lng, timeZone, rowsPerSide, rowSpacing, panelHeight, crops, shape, rows, plantingDays, laterCrops, panel } = value;
+  const field = {
+    id, lat, lng, timeZone, rowsPerSide, rowSpacing, panelHeight, crops, shape, rows, plantingDays, laterCrops, panel,
+    name: typeof name === 'string' ? name.trim().slice(0, 60) : name,
+  };
+  return isFieldSpec(field) && field.name ? field : null;
 }
 
 export function readFields(): FieldSpec[] {
@@ -179,7 +201,11 @@ const isSavedDesign = (v: unknown): v is SavedDesign =>
 
 /** Designs kept to compare with, for each field. */
 export const readDesigns = (): Record<string, SavedDesign[]> =>
-  records(DESIGNS_KEY, (v) => (Array.isArray(v) ? v.filter(isSavedDesign) : null));
+  records(DESIGNS_KEY, (v) =>
+    // Designs from before crops could follow each other have one crop a year.
+    Array.isArray(v)
+      ? v.filter(isSavedDesign).map((d) => ({ ...d, design: { ...d.design, laterCrops: d.design.laterCrops ?? [] } }))
+      : null);
 
 export const writeDesigns = (designs: Record<string, SavedDesign[]>): boolean =>
   write(DESIGNS_KEY, designs);
@@ -228,7 +254,7 @@ function isClimate(v: unknown): v is Climate {
     isObject(v) &&
     typeof v.key === 'string' &&
     typeof v.years === 'string' &&
-    [v.mean, v.night, v.swing, v.clear].every(
+    [v.mean, v.night, v.swing, v.clear, v.rain ?? v.clear].every(
       (list) => Array.isArray(list) && list.length === 366 && list.every(isNumber),
     )
   );

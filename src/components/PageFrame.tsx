@@ -7,7 +7,12 @@ import { usePage } from './usePage';
 const NEIGHBOURS = [
   { value: 'control', label: 'Control' },
   { value: 'pests', label: 'Pests' },
+  { value: 'water', label: 'Water' },
+  { value: 'power', label: 'Own power' },
+  { value: 'work', label: 'Work list' },
   { value: 'report', label: 'Reports' },
+  { value: 'offer', label: 'Offer' },
+  { value: 'customers', label: 'Customers' },
 ] as const satisfies readonly { value: Page; label: string }[];
 
 /** A page over the whole app, with a bar to go to the pages next to it. */
@@ -29,7 +34,9 @@ export function PageFrame(props: {
       className={`fixed inset-0 z-50 overflow-y-auto bg-paper text-ink ${props.className ?? ''}`}
     >
       <div className="page-bar sticky top-0 z-20 flex flex-wrap items-center justify-between gap-2 border-b border-line bg-paper px-3 py-2 sm:px-6">
-        <Choices label="Page" value={props.page} options={NEIGHBOURS} onChange={openTool} />
+        <div className="min-w-0 max-w-full overflow-x-auto">
+          <Choices label="Page" value={props.page} options={NEIGHBOURS} onChange={openTool} className="w-max" />
+        </div>
         <button ref={closer} type="button" onClick={props.onClose} className={mainButton}>
           <span className="sm:hidden">Back</span>
           <span className="hidden sm:inline">Back to the field</span>
@@ -38,6 +45,21 @@ export function PageFrame(props: {
       {props.children}
     </div>,
     document.body,
+  );
+}
+
+/** A few big numbers in a row. */
+export function Figures({ list }: { list: [label: string, value: string, note?: string][] }) {
+  return (
+    <dl className="report-block grid grid-cols-2 gap-px overflow-hidden rounded-md border border-line bg-line sm:grid-cols-4">
+      {list.map(([label, value, note]) => (
+        <div key={label} className="bg-raise px-3 py-2.5">
+          <dt className="text-sm text-slate">{label}</dt>
+          <dd className="font-mono text-xl">{value}</dd>
+          {note && <dd className="text-sm text-slate">{note}</dd>}
+        </div>
+      ))}
+    </dl>
   );
 }
 

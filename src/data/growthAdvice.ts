@@ -25,7 +25,7 @@ function spacingForLight(kind: CropKind, planted: number, layout: SiteLayout, zo
   const usual = layout.tracker.pitch;
   const { height } = layout.rows[0] ?? { height: layout.tracker.hubHeight };
   for (let pitch = Math.floor(usual * 2 + 1) / 2; pitch <= LIMITS.rowSpacing[1]; pitch += 0.5) {
-    const rows = evenRows(layout, pitch, height).map((r) => toRow(r, 1));
+    const rows = evenRows(layout, pitch, height).map((r) => toRow(r, 1, layout.tracker));
     const season = growSeason(kind, spotOf({ ...layout, rows }, zone), planted);
     if (season.ready !== null && concernFor(kind, season) !== 'dark') return pitch;
   }
@@ -34,6 +34,7 @@ function spacingForLight(kind: CropKind, planted: number, layout: SiteLayout, zo
 
 /** What to change: the planting day if that solves it, or else the rows or the crop. */
 function whatToDo(zone: CropZone, season: Season, layout: SiteLayout): string {
+  if (zone.turn !== undefined) return 'Try another crop, another order or fewer crops in the year.';
   const kind = zone.plant;
   const spot = spotOf(layout, zone);
   const year = new Date(season.planted * 86_400_000).getUTCFullYear();

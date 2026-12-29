@@ -1,11 +1,13 @@
-import type { CropZone, Design, PanelRow, Real, RowSetup, SiteLayout } from '../types/platform';
+import type { CropKind, CropZone, Design, PanelChoice, PanelRow, Real, RowSetup, SiteLayout, WholeDesign } from '../types/platform';
 import { spotOf } from './cropLight';
-import { bestPlanting } from './growthModel';
+import { planCrops } from './growthModel';
 import { placeProblem, setupOf, toRow, usualHealth } from './panels';
+import { trackerParts } from './panelTypes';
 import { clearedFor } from './surroundings';
 
 /** Puts a person's own rows and planting days, and what is real, into a field as it was laid out. */
-export function withDesign(base: SiteLayout, design: Design, { climate, around }: Real = {}): SiteLayout {
+export function withDesign(plain: SiteLayout, design: Design, { climate, around }: Real = {}): SiteLayout {
+  const base = withPanel(plain, design.panel);
   const layout: SiteLayout = {
     ...base,
     site: {
@@ -15,13 +17,20 @@ export function withDesign(base: SiteLayout, design: Design, { climate, around }
     },
     rows: design.rows ? standingRows(base, design.rows) : base.rows,
   };
-  return { ...layout, zones: plantZones(layout, design.plantingDays) };
+  return { ...layout, zones: plantZones(layout, design.plantingDays, design.laterCrops) };
+}
+
+/** The same rows with other panels on them. Wider ones can leave a row without room beside a fence. */
+export function withPanel(layout: SiteLayout, panel: PanelChoice | undefined): SiteLayout {
+  if (JSON.stringify(layout.tracker.panel) === JSON.stringify(panel)) return layout;
+  const next = { ...layout, tracker: { ...layout.tracker, ...trackerParts(panel) } };
+  return { ...next, rows: standingRows({ ...next, rows: layout.rows }, layout.rows.map(setupOf)) };
 }
 
 /** The same field with other rows. Crops that follow the best planting day move with the light. */
 export function withRows(layout: SiteLayout, setups: RowSetup[]): SiteLayout {
   const next = { ...layout, rows: standingRows(layout, setups) };
-  return { ...next, zones: plantZones(next, plantingDaysOf(layout)) };
+  return { ...next, zones: plantZones(next, plantingDaysOf(layout), laterCropsOf(layout)) };
 }
 
 /** Rows that no longer fit, for example after the field was made smaller, are left out. */
@@ -29,21 +38,32 @@ function standingRows(base: SiteLayout, setups: RowSetup[]): PanelRow[] {
   const health = new Map(base.rows.map((r) => [r.id, r.health]));
   const kept: RowSetup[] = [];
   for (const row of setups) if (!placeProblem(row, kept, base)) kept.push(row);
-  return kept.map((row) => toRow(row, health.get(row.id) ?? usualHealth(base.site.id, row.id)));
+  return kept.map((row) => toRow(row, health.get(row.id) ?? usualHealth(base.site.id, row.id), base.tracker));
 }
 
-function plantZones(layout: SiteLayout, days: string[] = []): CropZone[] {
+function plantZones(layout: SiteLayout, days: string[] = [], later: CropKind[][] = []): CropZone[] {
   return layout.zones.map((zone) => {
     const chosen = days[zone.planting] ?? (zone.plantedAtBest ? '' : zone.planted);
-    if (chosen) return { ...zone, planted: chosen, plantedAtBest: false };
+    const next = later[zone.planting] ?? [];
+    if (chosen && !next.length) return { ...zone, planted: chosen, plantedAtBest: false, later: [], noRoom: [] };
     // A crop that also grows in the open follows the day that suits it below the panels.
     const lead = layout.zones.find((z) => z.planting === zone.planting && z.underPanels) ?? zone;
+    const plan = planCrops([zone.plant, ...next], spotOf(layout, lead), chosen || undefined);
     return {
       ...zone,
-      planted: bestPlanting(zone.plant, spotOf(layout, lead)),
-      plantedAtBest: true,
+      planted: plan.days[0],
+      plantedAtBest: !chosen,
+      later: next.slice(0, plan.fits - 1).map((plant, i) => ({ plant, planted: plan.days[i + 1] })),
+      noRoom: next.slice(plan.fits - 1),
     };
   });
+}
+
+/** The crops that a person wants after each first one, also those that do not fit. */
+export function laterCropsOf({ zones }: SiteLayout): CropKind[][] {
+  const list: CropKind[][] = [];
+  for (const z of zones) list[z.planting] = [...(z.later ?? []).map((l) => l.plant), ...(z.noRoom ?? [])];
+  return Array.from(list, (l) => l ?? []);
 }
 
 function plantingDaysOf({ zones }: SiteLayout): string[] {
@@ -53,6 +73,11 @@ function plantingDaysOf({ zones }: SiteLayout): string[] {
 }
 
 /** Everything a person can change about a field, as it is now. */
-export function designOf(layout: SiteLayout): Required<Design> {
-  return { rows: layout.rows.map(setupOf), plantingDays: plantingDaysOf(layout) };
+export function designOf(layout: SiteLayout): WholeDesign {
+  return {
+    rows: layout.rows.map(setupOf),
+    plantingDays: plantingDaysOf(layout),
+    laterCrops: laterCropsOf(layout),
+    panel: layout.tracker.panel,
+  };
 }

@@ -1,18 +1,22 @@
-import { Earth as EarthIcon, MapPin } from 'lucide-react';
+import { Earth as EarthIcon, MapPin, Ruler } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { loadBangladesh, TIME_ZONE, type Bangladesh } from '../data/bangladesh';
-import { buildField } from '../data/fieldBuilder';
+import { buildField, fieldProblem, shapeProblem } from '../data/fieldBuilder';
+import { formatBigha, landSizes, measure, middleOf } from '../data/landSize';
 import type { MapSquare } from '../data/mapTiles';
 import { checkPlace, isFree, squaresUnder, type PlaceCheck } from '../data/placeCheck';
 import { SAMPLES } from '../data/siteApi';
-import { areaOf } from '../geo/shapes';
-import { EarthMap } from '../maps/EarthMap';
+import { lngLatToGround } from '../geo/projection';
+import { areaOf, rectCorners } from '../geo/shapes';
+import { EarthMap, type HouseOnMap } from '../maps/EarthMap';
 import { usePlatformStore } from '../store/usePlatformStore';
 import type { FieldSpec, LngLat, SiteLayout } from '../types/platform';
 import { FieldDialog } from './FieldDialog';
+import { HouseFloors } from './HouseFloors';
+import { PlaceFacts } from './PlaceFacts';
 import { PlaceSearch } from './PlaceSearch';
-import { Choices, inputBox, mainButton, quietButton } from './Readings';
+import { Choices, inputBox, mainButton, quietButton, Readings } from './Readings';
 import { usePage } from './usePage';
 
 const PHOTO_KEY = 'agrivoltaic.photoKey';
@@ -38,7 +42,22 @@ const newField = (name: string, at: LngLat): FieldSpec => ({
   crops: ['tomato', 'onion', 'potato', 'turmeric'],
 });
 
+/** A field in the shape of the land that was drawn, with as many crops as there is room for. */
+function fieldOn(corners: LngLat[], name: string): FieldSpec {
+  const at = middleOf(corners);
+  const spec = newField(name, tidy(at));
+  spec.shape = corners.map((c) => {
+    const p = lngLatToGround(c, at);
+    return { x: Math.round(p.x * 100) / 100, z: Math.round(p.z * 100) / 100 };
+  });
+  while (spec.crops.length > 1 && fieldProblem(spec)) spec.crops = spec.crops.slice(0, -1);
+  return spec;
+}
+
 const tidy = ({ lat, lng }: LngLat): LngLat => ({ lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) });
+
+/** About as large as a field, for one whose shape is not known here. */
+const AROUND_PIN = rectCorners({ minX: -60, maxX: 60, minZ: -55, maxZ: 55 });
 
 let introSeen = false;
 
@@ -46,7 +65,9 @@ let introSeen = false;
 type Mode =
   | { kind: 'look' }
   | { kind: 'field'; id: string }
-  | { kind: 'place'; spec: FieldSpec; moving: boolean };
+  | { kind: 'place'; spec: FieldSpec; moving: boolean }
+  | { kind: 'land'; corners: LngLat[] }
+  | { kind: 'house'; house: HouseOnMap; before: Mode };
 
 function CheckList({ check }: { check: PlaceCheck }) {
   const many = (n: number, one: string, more: string) => (n === 1 ? `1 ${one}` : `${n} ${more}`);
@@ -140,8 +161,13 @@ export default function Earth({ onClose }: { onClose: () => void }) {
   const [ground, setGround] = useState<'drawn' | 'photo'>('drawn');
   const [askKey, setAskKey] = useState(false);
   const [badKey, setBadKey] = useState(false);
+  const [floods, setFloodsOn] = useState(false);
+  const [grid, setGridOn] = useState(false);
+  const recount = useRef(false);
 
-  const spec = mode.kind === 'place' ? mode.spec : null;
+  // A look at a house keeps the field that is being placed on the map.
+  const shownMode = mode.kind === 'house' ? mode.before : mode;
+  const spec = shownMode.kind === 'place' ? shownMode.spec : null;
   // The shape does not depend on the place, so dragging does not work it out again.
   const { rowsPerSide, rowSpacing, panelHeight, shape, crops, rows } = spec ?? {};
   const layout = useMemo<SiteLayout | null>(
@@ -189,6 +215,9 @@ export default function Earth({ onClose }: { onClose: () => void }) {
             onPlace: (to) => events.current.put(to),
             onDrag: (to) =>
               events.current.setMode((m) => (m.kind === 'place' ? { ...m, spec: { ...m.spec, ...tidy(to) } } : m)),
+            onLand: (corners) => events.current.setMode({ kind: 'land', corners }),
+            onHouse: (house) =>
+              events.current.setMode((m) => ({ kind: 'house', house, before: m.kind === 'house' ? m.before : m })),
             onPin: (id) => {
               setNote('');
               events.current.setMode({ kind: 'field', id });
@@ -220,7 +249,7 @@ export default function Earth({ onClose }: { onClose: () => void }) {
     ],
     [fields],
   );
-  const hidden = mode.kind === 'place' ? mode.spec.id : null;
+  const hidden = spec?.id ?? null;
   useEffect(() => {
     earth.current?.setPins(pins.filter((p) => p.id !== hidden).map((p) => ({ ...p, open: p.id === openId })));
   }, [pins, hidden, openId, country]);
@@ -251,6 +280,22 @@ export default function Earth({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     earth.current?.setPhoto(ground === 'photo' && key ? key : null);
   }, [ground, key, country]);
+
+  const land = mode.kind === 'land' ? mode.corners : null;
+  useEffect(() => earth.current?.setLand(land), [land, country]);
+  const houseName = mode.kind === 'house' ? mode.house.name : null;
+  useEffect(() => earth.current?.chooseHouse(houseName), [houseName, country]);
+  useEffect(() => earth.current?.setFloods(floods), [floods, country]);
+  useEffect(() => {
+    earth.current?.setPower(grid).catch(() => {
+      setGridOn(false);
+      setTrouble('map');
+    });
+  }, [grid, country]);
+  // The open field gets the new floors once the map is closed.
+  useEffect(() => () => {
+    if (recount.current) usePlatformStore.getState().recountFloors();
+  }, []);
 
   const chooseGround = (to: 'drawn' | 'photo') => {
     if (to === 'photo' && !key) {
@@ -294,7 +339,72 @@ export default function Earth({ onClose }: { onClose: () => void }) {
   const own = chosen ? fields.find((f) => f.id === chosen.id) : undefined;
 
   let panel: ReactNode;
-  if (spec && at && mode.kind === 'place') {
+  if (mode.kind === 'house') {
+    panel = (
+      <HouseFloors
+        key={mode.house.name}
+        house={mode.house}
+        onSaved={() => {
+          recount.current = true;
+          void earth.current?.redrawHouses();
+          setMode(mode.before);
+        }}
+        onClose={() => setMode(mode.before)}
+      />
+    );
+  } else if (land) {
+    const { area, around } = measure(land);
+    const problem = land.length > 2 ? shapeProblem(fieldOn(land, '').shape!) : null;
+    panel = (
+      <>
+        <div>
+          <h2 className="text-base font-semibold">Measure land</h2>
+          <p className="text-slate">
+            Zoom in to your land, then click its corners one after the other. Drag a corner to move it.
+          </p>
+        </div>
+        {land.length > 2 && (
+          <>
+            <Readings rows={[...landSizes(area), ['Fence around it', `${Math.round(around)} m`]]} />
+            <p className="text-sm text-slate">
+              One bigha is counted as 33 decimals here. Some districts count it differently.
+            </p>
+            {problem && <p role="status" className="text-sm text-sun">{problem}</p>}
+          </>
+        )}
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={land.length < 3 || !!problem}
+            onClick={() => {
+              const place = tidy(middleOf(land));
+              if (!country?.isInside(place)) {
+                setNote('That is outside Bangladesh. Click inside the bright border.');
+                return;
+              }
+              const near = country.nameAt(place)?.split(', ')[0];
+              const next = fieldOn(land, near ? `${near} field` : 'New field');
+              const wrong = fieldProblem(next);
+              if (wrong) {
+                setNote(wrong);
+                return;
+              }
+              setNote('');
+              setMode({ kind: 'place', moving: false, spec: next });
+              earth.current?.showPlace(place);
+            }}
+            className={`w-full ${mainButton}`}
+          >
+            Make a field of this land
+          </button>
+          <button type="button" disabled={!land.length} onClick={() => setMode({ kind: 'land', corners: land.slice(0, -1) })} className={quietButton}>
+            Take back a corner
+          </button>
+          <button type="button" onClick={look} className={quietButton}>Close</button>
+        </div>
+      </>
+    );
+  } else if (spec && at && mode.kind === 'place') {
     panel = (
       <>
         <div>
@@ -313,9 +423,11 @@ export default function Earth({ onClose }: { onClose: () => void }) {
           </label>
         )}
         {check && <CheckList check={check} />}
+        {layout && <PlaceFacts at={at} outline={layout.site.outline} />}
         <p className="text-sm text-slate">
           Drag the field to move it, or click another spot.{' '}
-          {layout && `It is ${(areaOf(layout.site.outline) / 10_000).toFixed(1)} hectares with ${layout.rows.length} panel rows. `}
+          {layout && `It is ${formatBigha(areaOf(layout.site.outline))} with ${layout.rows.length} panel rows. `}
+          {shape && 'The square beside your land is a yard for the water tank and the machines. '}
           <span className="font-mono text-xs">{at.lat.toFixed(5)}, {at.lng.toFixed(5)}</span>
         </p>
         <div className="flex flex-wrap gap-2">
@@ -343,6 +455,7 @@ export default function Earth({ onClose }: { onClose: () => void }) {
           <h2 className="text-base font-semibold">{chosen.name}</h2>
           <p className="text-slate">{own ? '' : 'Sample field. '}{country?.nameAt(chosen.at) ?? 'Outside Bangladesh'}</p>
         </div>
+        {country?.isInside(chosen.at) && <PlaceFacts at={chosen.at} outline={own?.shape ?? AROUND_PIN} />}
         <div className="flex flex-wrap gap-2">
           <button type="button" onClick={() => openField(chosen.id)} className={`flex-1 ${mainButton}`}>
             Open it in 3D
@@ -384,6 +497,21 @@ export default function Earth({ onClose }: { onClose: () => void }) {
         >
           Put a field in the middle of the map
         </button>
+        <button
+          type="button"
+          disabled={!country}
+          onClick={() => {
+            setNote('');
+            setMode({ kind: 'land', corners: [] });
+          }}
+          className={`flex w-full items-center justify-center gap-2 ${quietButton}`}
+        >
+          <Ruler className="size-4" aria-hidden="true" />
+          Measure land in bigha
+        </button>
+        <p className="text-sm text-slate">
+          Zoom in and click a building to say how many floors it really has.
+        </p>
         <div className="border-t border-line pt-3 max-md:hidden">
           <p className="font-medium">Fields on the map</p>
           <ul className="mt-1 -ml-2">
@@ -438,7 +566,7 @@ export default function Earth({ onClose }: { onClose: () => void }) {
             </button>
           </p>
         )}
-        <div className="absolute top-3 left-3 z-10 flex flex-wrap gap-2 max-md:right-3 md:left-auto md:right-3">
+        <div className="absolute top-3 left-3 z-10 flex flex-wrap gap-2 right-3 md:left-[23rem] md:justify-end">
           <div className="flex rounded-md bg-paper">
             <button type="button" onClick={() => earth.current?.showEarth()} className={`${quietButton} rounded-r-none`}>Whole Earth</button>
             <button type="button" onClick={() => earth.current?.showCountry()} className={`${quietButton} -ml-px rounded-l-none`}>Bangladesh</button>
@@ -452,7 +580,23 @@ export default function Earth({ onClose }: { onClose: () => void }) {
             ]}
             onChange={chooseGround}
           />
+          {([['Past floods', floods, setFloodsOn], ['Power lines', grid, setGridOn]] as const).map(([name, on, set]) => (
+            <button
+              key={name}
+              type="button"
+              aria-pressed={on}
+              onClick={() => set(!on)}
+              className={`${quietButton} ${on ? 'border-accent text-accent' : ''}`}
+            >
+              {name}
+            </button>
+          ))}
         </div>
+        {floods && (
+          <p className="absolute top-26 left-3 z-10 max-w-72 rounded-md bg-paper/95 px-2.5 py-1.5 text-sm text-slate md:top-26 md:right-3 md:left-auto lg:top-15">
+            Blue: water stood here in past years, stronger blue for more years. Satellites, 1984 to 2024.
+          </p>
+        )}
         <section
           aria-label="Place a field"
           className="absolute inset-x-2 bottom-2 z-10 max-h-[46%] space-y-3 overflow-y-auto rounded-md border border-edge bg-paper px-4 py-3.5 shadow-panel md:inset-x-auto md:top-3 md:bottom-auto md:left-3 md:max-h-[calc(100%-1.5rem)] md:w-[21rem]"

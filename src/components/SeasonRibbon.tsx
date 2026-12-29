@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { spotOf } from '../data/cropLight';
+import { turnsOf } from '../data/turns';
 import { concernFor, dateOf, dayNumber, formatDay, growSeason, yearlyDay } from '../data/growthModel';
 import { usePlatformStore } from '../store/usePlatformStore';
 import { SeasonShape } from './SeasonShape';
@@ -25,10 +26,12 @@ export function SeasonRibbon({ date, onPick }: { date: string; onPick: (date: st
     );
     return crops.map((zone) => {
       // A crop planted late last year can still be growing in January.
-      const seasons = [year - 1, year]
-        .map((y) => growSeason(zone.plant, spotOf(layout, zone), yearlyDay(zone.planted, y)))
-        .filter((s) => s.end > start);
-      return { zone, seasons, warn: concernFor(zone.plant, seasons[seasons.length - 1]) !== 'none' };
+      const seasons = turnsOf(zone).flatMap((turn) =>
+        [year - 1, year]
+          .map((y) => ({ turn, season: growSeason(turn.plant, spotOf(layout, zone), yearlyDay(turn.planted, y)) }))
+          .filter((s) => s.season.end > start));
+      const warn = seasons.some(({ turn, season }) => concernFor(turn.plant, season) !== 'none');
+      return { zone, name: turnsOf(zone).map((t) => t.crop).join(', '), seasons, warn };
     });
   }, [layout, year, start]);
 
@@ -36,7 +39,7 @@ export function SeasonRibbon({ date, onPick }: { date: string; onPick: (date: st
     <div className="flex min-w-0 flex-1 gap-2">
       <div className="w-24 shrink-0 text-xs">
         <ul className="flex h-20 flex-col leading-none">
-          {lines.map(({ zone, warn }) => (
+          {lines.map(({ zone, name, warn }) => (
             <li key={zone.id} className="flex min-h-0 flex-1">
               <button
                 type="button"
@@ -46,7 +49,7 @@ export function SeasonRibbon({ date, onPick }: { date: string; onPick: (date: st
                   warn ? 'font-semibold text-alert' : ''
                 }`}
               >
-                {zone.crop}
+                {name}
                 {warn && <span className="sr-only">, needs attention</span>}
               </button>
             </li>
@@ -78,8 +81,8 @@ export function SeasonRibbon({ date, onPick }: { date: string; onPick: (date: st
             )}
             {lines.map(({ zone, seasons }, row) => (
               <g key={zone.id} transform={`translate(0 ${row + 0.1}) scale(1 0.84)`}>
-                {seasons.map((s) => (
-                  <SeasonShape key={s.planted} season={s} color={zone.color} from={start} />
+                {seasons.map(({ turn, season }) => (
+                  <SeasonShape key={season.planted} season={season} color={turn.color} from={start} />
                 ))}
               </g>
             ))}

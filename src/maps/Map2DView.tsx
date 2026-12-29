@@ -104,7 +104,7 @@ function mapPieces(layout: SiteLayout) {
       if (!row) return collection([]);
       const list = [rectFeature(rowRect(row, 0.4))];
       if (panel) {
-        const { dx, dz } = panelOffset(row, Math.min(panel, row.moduleCount));
+        const { dx, dz } = panelOffset(row, Math.min(panel, row.moduleCount), layout.tracker.width);
         const [x, z] = [row.center.x + dx, row.center.z + dz];
         const [w, l] = [layout.tracker.width / 4, BAY_LENGTH / 2];
         list.push(rectFeature({ minX: x - w, maxX: x + w, minZ: z - l, maxZ: z + l }));

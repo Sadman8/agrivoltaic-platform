@@ -10,6 +10,7 @@ import type {
   CropTint,
   GroundPoint,
   LayerVisibility,
+  Running,
   SelectedEntity,
   SiteLayout,
   TelemetryFrame,
@@ -26,6 +27,7 @@ import { LightingRig } from './LightingRig';
 import type { Viewpoint } from './LodField';
 import { MaterialSet } from './materials';
 import { Walker } from './Walker';
+import { OnLand } from './OnLand';
 import { PerformanceMonitor } from './PerformanceMonitor';
 import { RaycastController, type Hit } from './RaycastController';
 
@@ -52,6 +54,9 @@ export class SceneManager {
   private readonly sensors: SensorNodeBuilder;
   private readonly picker: RaycastController;
   private readonly walker: Walker;
+  private readonly land: OnLand;
+  /** Catches the shadows of the panels on the real ground. */
+  private landShade: THREE.Mesh | null = null;
   private readonly anisotropy: number;
   private selected: SelectedEntity = { type: null, id: null };
   private readonly monitor: PerformanceMonitor;
@@ -66,7 +71,7 @@ export class SceneManager {
   private layers: LayerVisibility | null = null;
   private tint: CropTint = 'natural';
   private steadySky = false;
-  private hold: number | null = null;
+  private running: Running | null = null;
   private frame: TelemetryFrame | null = null;
 
   constructor(
@@ -79,6 +84,8 @@ export class SceneManager {
   ) {
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
+      // Lets the picture of a phone camera show behind the field.
+      alpha: true,
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -146,6 +153,8 @@ export class SceneManager {
       () => this.onStopWalking(),
     );
 
+    this.land = new OnLand(this.renderer.domElement, this.camera.camera, () => 0, () => this.invalidate());
+
     this.resizer = new ResizeObserver(() => this.resize());
     this.resizer.observe(container);
     this.resize();
@@ -200,7 +209,7 @@ export class SceneManager {
 
   setTime(iso: string): void {
     this.iso = iso;
-    const { site, tracker, rows } = turnedTo(this.layout, this.hold);
+    const { site, tracker, rows } = turnedTo(this.layout, this.running);
     const sun = sunAt(iso, site.origin);
     const { date, minutes } = siteClock(iso, site.timeZone);
     const cloud = this.steadySky ? FAIR_WEATHER : 1 - clearness(date, minutes, site.climate);
@@ -212,9 +221,10 @@ export class SceneManager {
     this.invalidate();
   }
 
-  /** Holds all panels at one angle, in degrees, or lets them follow the sun again. */
-  setHold(hold: number | null): void {
-    this.hold = hold;
+  /** Holds rows at an angle, and marks those that are off or being washed. */
+  setRunning(running: Running): void {
+    this.running = running;
+    this.solar.setMarks(running.off, running.wet);
     if (this.iso) this.setTime(this.iso);
   }
 
@@ -244,7 +254,7 @@ export class SceneManager {
   setTelemetry(frame: TelemetryFrame): void {
     this.frame = frame;
     if (this.sensors.update(frame)) this.invalidate();
-    if (this.crops.setGrowth((zone) => frame.zones[zone.id].growth)) this.invalidate();
+    if (this.crops.setGrowth((zone) => frame.zones[zone.id])) this.invalidate();
     this.recolorCrops();
   }
 
@@ -276,6 +286,43 @@ export class SceneManager {
     this.invalidate();
   }
 
+  /** Shows only what would be built, over the picture of the camera behind it. */
+  setOnLand(at: GroundPoint | null): void {
+    const on = at !== null;
+    if (on === this.land.active) return;
+    if (on) {
+      this.camera.pause();
+      this.land.start(at, 0);
+      const { boundary: b } = this.layout.site;
+      const shade = new THREE.Mesh(
+        new THREE.PlaneGeometry(b.maxX - b.minX, b.maxZ - b.minZ).rotateX(-Math.PI / 2),
+        new THREE.ShadowMaterial({ opacity: 0.38 }),
+      );
+      shade.position.set((b.minX + b.maxX) / 2, 0.02, (b.minZ + b.maxZ) / 2);
+      shade.receiveShadow = true;
+      this.landShade = shade;
+      this.scene.add(shade);
+    } else {
+      this.camera.resume(this.land.end());
+      this.landShade?.removeFromParent();
+      this.landShade?.geometry.dispose();
+      (this.landShade?.material as THREE.Material | undefined)?.dispose();
+      this.landShade = null;
+    }
+    this.renderer.setClearAlpha(on ? 0 : 1);
+    this.lighting.setOpen(on);
+    this.terrain.group.visible = !on;
+    this.yard.group.visible = !on;
+    if (this.place) this.place.group.visible = !on;
+    this.labels.domElement.hidden = on;
+    this.picker.setEnabled(!on);
+    this.invalidate();
+  }
+
+  standAt(at: GroundPoint): void {
+    if (this.land.active) this.land.moveTo(at);
+  }
+
   focusOn(selected: SelectedEntity): void {
     const spot = locateEntity(this.layout, selected);
     if (!spot) return;
@@ -288,6 +335,21 @@ export class SceneManager {
     this.camera.matchView(viewLink.current, 89);
     const { x, z, span, bearing } = viewLink.current;
     this.camera.flyTo({ x, y: 0, z }, this.camera.distanceFor(span), bearing, 32, 1400);
+  }
+
+  /** The field as it looks now, as a picture of its own size, without the labels. */
+  picture(): string {
+    const { domElement } = this.renderer;
+    const ratio = this.renderer.getPixelRatio();
+    this.renderer.setPixelRatio(1);
+    this.renderer.setSize(1600, 800, false);
+    this.camera.resize(2);
+    this.chooseDetail();
+    this.renderer.render(this.scene, this.camera.camera);
+    const picture = domElement.toDataURL('image/jpeg', 0.88);
+    this.renderer.setPixelRatio(ratio);
+    this.resize();
+    return picture;
   }
 
   dispose(): void {
@@ -323,7 +385,8 @@ export class SceneManager {
   private readonly tick = (now: number): void => {
     if (!this.active) return;
     this.frameId = requestAnimationFrame(this.tick);
-    if (this.walker.active) this.walker.update(now);
+    if (this.land.active) this.land.update(now);
+    else if (this.walker.active) this.walker.update(now);
     else this.camera.update(now);
     this.picker.update();
     if (!this.dirty) return;
@@ -337,7 +400,7 @@ export class SceneManager {
 
   private draw(): void {
     this.chooseDetail();
-    this.lighting.setShadowReach(this.walker.active ? 40 : this.camera.distance());
+    this.lighting.setShadowReach(this.walker.active || this.land.active ? 40 : this.camera.distance());
     this.renderer.render(this.scene, this.camera.camera);
     this.labels.render(this.scene, this.camera.camera);
   }
@@ -375,6 +438,7 @@ export class SceneManager {
     this.renderer.setSize(w, h);
     this.labels.setSize(w, h);
     this.camera.resize(w / h);
+    if (this.land.active) this.land.resize();
     this.invalidate();
   }
 
@@ -421,12 +485,15 @@ export class SceneManager {
       const name = `Row ${id}, panel ${panel}`;
       if (this.selected.type === 'panel' && this.selected.id === id) return `${name}. Drag to move the row`;
       if (kw === undefined) return name;
-      const { health } = conditionsOf(this.layout.site.id, row)[panel - 1];
-      return `${name}: ${Math.round((kw * 1000 * health) / (row.moduleCount * row.health))} W`;
+      if (this.running?.wet.includes(id)) return `${name}: being washed`;
+      if (this.running?.off.includes(id)) return `${name}: turned off`;
+      const list = conditionsOf(this.layout.site.id, row, this.running?.washed.includes(id));
+      return `${name}: ${Math.round((kw * 1000 * list[panel - 1].health) / list.reduce((s, p) => s + p.health, 0))} W`;
     }
     if (type === 'crop_zone') {
-      const { name } = zones.find((z) => z.id === id)!;
-      const growth = this.frame?.zones[id].growth;
+      const reading = this.frame?.zones[id];
+      const { name } = reading?.now ?? zones.find((z) => z.id === id)!;
+      const growth = reading?.growth;
       return growth ? `${name}: ${growth.stage.toLowerCase()}` : name;
     }
     return sensors.find((s) => s.id === id)!.name;

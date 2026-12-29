@@ -1,6 +1,8 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { LEVEL_NAMES } from '../data/alerts';
+import { cleanAir, formatTonnes } from '../data/cleanAir';
 import { formatDay } from '../data/growthModel';
+import { KINDS, panelOf, wattsOf } from '../data/panelTypes';
 import { WEATHER_SOURCE } from '../data/realWeather';
 import { lostToFaults, moneyReport, MONTHS, powerByHour, summaryOf, YEARS } from '../data/reportData';
 import { EXAMPLE_PRICES, formatLand, formatMoney, formatMwh, formatShare, landMeaning, resultsOf } from '../data/results';
@@ -10,28 +12,14 @@ import { areaOf } from '../geo/shapes';
 import { useAlerts, useControls, useControlStore } from '../store/useControlStore';
 import { usePlatformStore } from '../store/usePlatformStore';
 import type { PanelRow } from '../types/platform';
-import { whenAt } from './Control';
+import { whenAt } from './ControlParts';
 import { FieldPlan } from './FieldPlan';
-import { PageFrame } from './PageFrame';
+import { Figures, PageFrame } from './PageFrame';
 import { mainButton, quietButton } from './Readings';
 import { CashChart, CropCalendar, HourTable, LeverTable, MonthChart } from './ReportCharts';
 
 const PARTS = ['Overview', 'Power', 'Crops', 'Seasons', 'Money', 'Problems'] as const;
 type Part = (typeof PARTS)[number];
-
-function Figures({ list }: { list: [label: string, value: string, note?: string][] }) {
-  return (
-    <dl className="report-block grid grid-cols-2 gap-px overflow-hidden rounded-md border border-line bg-line sm:grid-cols-4">
-      {list.map(([label, value, note]) => (
-        <div key={label} className="bg-raise px-3 py-2.5">
-          <dt className="text-sm text-slate">{label}</dt>
-          <dd className="font-mono text-xl">{value}</dd>
-          {note && <dd className="text-sm text-slate">{note}</dd>}
-        </div>
-      ))}
-    </dl>
-  );
-}
 
 /** `long` lets it run on over two sheets of paper. */
 function Block({ title, note, long, children }: { title: string; note?: ReactNode; long?: boolean; children: ReactNode }) {
@@ -116,6 +104,8 @@ export function Reports({ onClose }: { onClose: () => void }) {
   const weak = r.months.indexOf(Math.min(...r.months));
   const urgent = alerts.filter((a) => a.level !== 'later').length;
   const hasPower = r.kwh > 0;
+  const air = cleanAir(site, r.kwh);
+  const panel = panelOf(layout.tracker);
   const noPower = <p>This field has no panels, so there is nothing to show here.</p>;
 
   const pages: Record<Part, ReactNode> = {
@@ -149,6 +139,10 @@ export function Reports({ onClose }: { onClose: () => void }) {
             ['Weakest month', MONTHS[weak], formatMwh(r.months[weak])],
           ]}
         />
+        <p className="max-w-[42rem]">
+          {`The panels keep about ${formatTonnes(air.tonnes)} of CO₂ a year out of the air, next to the same power from the grid.`}{' '}
+          <span className="text-slate">Grid numbers by Ember and Our World in Data, less what making the panels gives off.</span>
+        </p>
         <Block title="Power each month, in MWh"><div className="overflow-x-auto max-sm:pb-3"><MonthChart months={r.months} /></div></Block>
         {lost.kwh > 0 && (
           <p>Faults cost about {formatMwh(lost.kwh)} a year now, {formatShare(lost.share)} of the total. The Problems part lists them.</p>
@@ -169,6 +163,7 @@ export function Reports({ onClose }: { onClose: () => void }) {
           />
         </Block>
         <Block title="How the rows are set up">
+          <p className="mb-1"><span>{KINDS[panel.kind].label}</span><span>{`, ${wattsOf(panel)} W each`}</span></p>
           <ul className="space-y-1">
             {rowGroups(rows).map(({ names, row, count }) => (
               <li key={names}>
@@ -191,7 +186,7 @@ export function Reports({ onClose }: { onClose: () => void }) {
         <Figures
           list={[
             ['Harvest', formatShare(r.harvestShare), 'of a field without panels'],
-            ['Beds', `${(r.crops.reduce((s, x) => s + x.area, 0) / 10_000).toFixed(2)} ha`],
+            ['Beds', `${(r.crops.reduce((s, x) => s + (x.zone.turn ? 0 : x.area), 0) / 10_000).toFixed(2)} ha`],
             ['Light below panels', r.light.toFixed(0), 'mol/m² a day'],
             ['Too dark for', `${r.dark} of ${r.crops.length}`, 'crops'],
           ]}
@@ -199,8 +194,8 @@ export function Reports({ onClose }: { onClose: () => void }) {
         <Block title="Each crop" note="Harvest is next to the same crop on this ground without panels.">
           <Table
             head={['Crop', 'Beds', 'Light a day', 'Harvest', 'Kilograms']}
-            rows={r.crops.map(({ zone, area, season, harvest, openHarvest }) => ({
-              key: zone.id,
+            rows={r.crops.map(({ id, zone, area, season, harvest, openHarvest }) => ({
+              key: id,
               cells: [
                 <CropName color={zone.color} name={zone.name} />,
                 `${Math.round(area).toLocaleString('en')} m²`,
@@ -225,8 +220,8 @@ export function Reports({ onClose }: { onClose: () => void }) {
         <Block title="Planting and harvest">
           <Table
             head={['Crop', 'Plant', 'Ready', 'Coldest night']}
-            rows={r.crops.map(({ zone, season }) => ({
-              key: zone.id,
+            rows={r.crops.map(({ id, zone, season }) => ({
+              key: id,
               cells: [
                 <CropName color={zone.color} name={zone.name} />,
                 formatDay(season.planted),

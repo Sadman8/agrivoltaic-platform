@@ -34,6 +34,7 @@ interface Reply {
     temperature_2m_min: (number | null)[];
     temperature_2m_max: (number | null)[];
     shortwave_radiation_sum: (number | null)[];
+    precipitation_sum: (number | null)[];
   };
 }
 
@@ -56,7 +57,7 @@ function clearDay(day: number, at: LngLat): number {
 }
 
 export function climateFrom({ daily }: Reply, at: LngLat, years: string): Climate {
-  const sums = { mean: new Array<number>(DAYS).fill(0), swing: new Array<number>(DAYS).fill(0), sun: new Array<number>(DAYS).fill(0), night: new Array<number>(DAYS).fill(0) };
+  const sums = { mean: new Array<number>(DAYS).fill(0), swing: new Array<number>(DAYS).fill(0), sun: new Array<number>(DAYS).fill(0), night: new Array<number>(DAYS).fill(0), rain: new Array<number>(DAYS).fill(0) };
   const counts = new Array<number>(DAYS).fill(0);
   const n = daily.time.length;
   for (let i = 0; i < n; i++) {
@@ -76,6 +77,7 @@ export function climateFrom({ daily }: Reply, at: LngLat, years: string): Climat
     sums.swing[d] += (max - min) / 2;
     sums.sun[d] += sun;
     sums.night[d] += coldest;
+    sums.rain[d] += daily.precipitation_sum[i] ?? 0;
     counts[d]++;
   }
   if (counts.slice(0, 365).some((c) => c === 0)) throw new Error('The weather record has gaps');
@@ -98,13 +100,14 @@ export function climateFrom({ daily }: Reply, at: LngLat, years: string): Climat
     night: round(average(sums.night), 1),
     swing: round(smooth(average(sums.swing), 2), 1),
     clear: round(smooth(clear, 2), 3),
+    rain: round(smooth(average(sums.rain), 3), 1),
   };
 }
 
 /** Fetches the last five full years for a place and keeps the result in this browser. */
 export async function fetchClimate(at: LngLat): Promise<Climate> {
   const known = knownClimate(at);
-  if (known) return known;
+  if (known?.rain) return known;
   const last = new Date().getFullYear() - 1;
   const first = last - YEARS + 1;
   const { lat, lng } = placeOf(at);
@@ -113,7 +116,7 @@ export async function fetchClimate(at: LngLat): Promise<Climate> {
     longitude: lng,
     start_date: `${first}-01-01`,
     end_date: `${last}-12-31`,
-    daily: 'temperature_2m_mean,temperature_2m_min,temperature_2m_max,shortwave_radiation_sum',
+    daily: 'temperature_2m_mean,temperature_2m_min,temperature_2m_max,shortwave_radiation_sum,precipitation_sum',
     timezone: 'auto',
   });
   const reply = await fetch(`${SERVICE}?${query}`, { signal: AbortSignal.timeout(30_000) });

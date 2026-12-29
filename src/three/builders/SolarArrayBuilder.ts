@@ -1,24 +1,16 @@
 import * as THREE from 'three';
 import { panelAt, panelOffset } from '../../data/panelHealth';
-import { BAY_LENGTH } from '../../data/panels';
+import { BAY_LENGTH, MODEL_WIDTH, postOffsets } from '../../data/panels';
 import { COLORS } from '../../maps/layerSync';
 import type { PanelRow, SiteLayout } from '../../types/platform';
 import type { SceneAssets } from '../assets';
 import { LodField, type Viewpoint } from '../LodField';
 import type { MaterialSet } from '../materials';
 
-const BAYS_PER_POST = 8.5;
 const AXIS = new THREE.Vector3(0, 0, 1);
-const ONE = new THREE.Vector3(1, 1, 1);
-
-/** Where the posts stand along a row, in metres from its middle. Always half-way along a bay. */
-export function postOffsets(bays: number): number[] {
-  const posts = Math.max(2, Math.round(bays / BAYS_PER_POST) + 1);
-  return Array.from({ length: posts }, (_, i) => {
-    const bay = Math.round((i / (posts - 1)) * (bays - 1));
-    return (bay + 0.5 - bays / 2) * BAY_LENGTH;
-  });
-}
+const OFF = new THREE.Color('#ff5a4a');
+const WET = new THREE.Color('#4fb4ff');
+const MOST_BARS = 400;
 
 /**
  * Raised single-axis trackers. A row is made of bays: two framed modules with their clamps, rail,
@@ -43,16 +35,33 @@ export class SolarArrayBuilder {
   private readonly panelMarker = new THREE.Group();
   private selectedId: string | null = null;
   private selectedPanel: number | undefined;
+  /** A coloured bar at both ends of a row that is off or being washed. */
+  private readonly bars: THREE.InstancedMesh;
+  private marks: (THREE.Color | null)[] = [];
+  private readonly width: number;
+  /** Panels of another size are the same model, stretched across the row. */
+  private readonly stretch: THREE.Vector3;
+  private readonly seeThrough: boolean;
 
   constructor(
     layout: SiteLayout,
     private readonly assets: SceneAssets,
     private readonly materials: MaterialSet,
   ) {
-    const { width } = layout.tracker;
-    this.boxGeometry = new THREE.BoxGeometry(width, 0.12, BAY_LENGTH);
+    const { width, through } = layout.tracker;
+    this.width = width;
+    this.stretch = new THREE.Vector3(width / MODEL_WIDTH, 1, 1);
+    this.seeThrough = through > 0;
+    this.boxGeometry = new THREE.BoxGeometry(MODEL_WIDTH, 0.12, BAY_LENGTH);
     this.buildMarker(width);
-    this.group.add(this.marker);
+    this.bars = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(width + 0.3, 0.3, 0.3),
+      new THREE.MeshBasicMaterial({ toneMapped: false }),
+      MOST_BARS,
+    );
+    this.bars.count = 0;
+    this.bars.frustumCulled = false;
+    this.group.add(this.marker, this.bars);
     this.setRows(layout.rows);
   }
 
@@ -73,7 +82,7 @@ export class SolarArrayBuilder {
 
     const model = (name: string) => {
       const m = this.assets.models.get(name)!;
-      return { geometry: m.geometry, material: this.materials.for(m) };
+      return { geometry: m.geometry, material: this.materials.for(m, { seeThrough: this.seeThrough }) };
     };
     const blank = (n: number) => Array.from({ length: n }, () => new THREE.Matrix4());
     this.bays = new LodField(
@@ -138,17 +147,44 @@ export class SolarArrayBuilder {
       pos.set(center.x, height, 0);
       for (let i = 0; i < bays; i++) {
         pos.z = center.z + (i + 0.5 - bays / 2) * BAY_LENGTH;
-        m.compose(pos, q, ONE);
+        m.compose(pos, q, this.stretch);
         this.bays.setMatrix(this.firstBay[r] + i, m);
         this.pickTarget.setMatrixAt(this.firstBay[r] + i, m);
       }
       for (const [i, side] of [-1, 1].entries()) {
         pos.z = center.z + (side * bays * BAY_LENGTH) / 2;
-        this.ends.setMatrix(r * 2 + i, m.compose(pos, q, ONE));
+        this.ends.setMatrix(r * 2 + i, m.compose(pos, q, this.stretch));
       }
     });
     if (turned) this.pickTarget.computeBoundingSphere();
     this.placeMarker();
+    this.placeBars();
+  }
+
+  /** Marks rows that make no power, by their ids. */
+  setMarks(off: string[], wet: string[]): void {
+    this.marks = this.rows.map(({ id }) => (wet.includes(id) ? WET : off.includes(id) ? OFF : null));
+    this.placeBars();
+  }
+
+  private placeBars(): void {
+    const m = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const one = new THREE.Vector3(1, 1, 1);
+    let n = 0;
+    this.rows.forEach(({ center, height, length }, r) => {
+      const color = this.marks[r];
+      if (!color || Number.isNaN(this.angles[r])) return;
+      q.setFromAxisAngle(AXIS, -this.angles[r]);
+      for (const side of [-1, 1]) {
+        if (n >= MOST_BARS) return;
+        this.bars.setMatrixAt(n, m.compose(new THREE.Vector3(center.x, height, center.z + side * (length / 2 + 0.2)), q, one));
+        this.bars.setColorAt(n++, color);
+      }
+    });
+    this.bars.count = n;
+    this.bars.instanceMatrix.needsUpdate = true;
+    if (this.bars.instanceColor) this.bars.instanceColor.needsUpdate = true;
   }
 
   update(view: Viewpoint): void {
@@ -211,7 +247,7 @@ export class SolarArrayBuilder {
     const panel = this.selectedPanel && Math.min(this.selectedPanel, moduleCount);
     this.panelMarker.visible = !!panel;
     if (panel) {
-      const { dx, dz } = panelOffset(this.rows[r], panel);
+      const { dx, dz } = panelOffset(this.rows[r], panel, this.width);
       this.panelMarker.position.set(dx, 0, dz);
     }
     const [west, east, north, south] = this.markerSides;
