@@ -1,20 +1,49 @@
 @import 'tailwindcss';
 
 @theme {
-  --font-sans: 'Barlow', ui-sans-serif, system-ui, sans-serif;
-  --font-condensed: 'Barlow Semi Condensed', 'Barlow', ui-sans-serif, sans-serif;
+  --font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, Menlo, monospace;
 
-  --color-ink: #17233d;
-  --color-slate: #53607a;
-  --color-paper: #f7f9f6;
-  --color-mist: #e4eae3;
-  --color-line: #d3dbd3;
-  --color-cell: #2b4c90;
-  --color-leaf: #3f7d3a;
-  --color-sun: #f0a818;
-  --color-alert: #a93a1f;
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
 
-  --shadow-panel: 0 1px 2px rgb(23 35 61 / 0.18), 0 6px 20px rgb(23 35 61 / 0.16);
+  /* Text, and quieter text */
+  --color-ink: #d9e2ea;
+  --color-slate: #9aa8b6;
+  /* Surfaces: panels, raised parts, hover, boxes to type in */
+  --color-paper: #0e141b;
+  --color-raise: #15202a;
+  --color-mist: #1a2631;
+  --color-well: #0a1016;
+  /* Lines inside panels, and edges of controls */
+  --color-line: #1f2a36;
+  --color-edge: #2d3b49;
+  --color-accent: #36cfc0;
+  --color-on-accent: #04110f;
+  --color-leaf: #58d38c;
+  --color-sun: #f2b350;
+  --color-alert: #ff8480;
+  /* Dots and bars in charts */
+  --color-chart: #2aa99d;
+  --color-chart-other: #5f7082;
+  --color-chart-pick: #c98a1f;
+
+  --shadow-panel: 0 8px 28px rgb(0 0 0 / 0.45);
+}
+
+/* The report is a sheet of paper, so it keeps light colours. */
+.report {
+  color-scheme: light;
+  --color-ink: #15202b;
+  --color-slate: #4a5a6a;
+  --color-paper: #ffffff;
+  --color-raise: #ffffff;
+  --color-mist: #e6eaee;
+  --color-line: #d3dae1;
+  --color-edge: #c3ccd5;
+  --color-accent: #0b7f74;
+  --color-on-accent: #ffffff;
+  --color-chart: #0f9b8e;
 }
 
 @layer base {
@@ -24,13 +53,120 @@
     overflow: hidden;
   }
 
+  html {
+    color-scheme: dark;
+    background: var(--color-paper);
+  }
+
+  body {
+    font-size: 0.875rem;
+    -webkit-font-smoothing: antialiased;
+  }
+
   button {
     cursor: pointer;
   }
 
   :focus-visible {
-    outline: 3px solid var(--color-sun);
+    outline: 2px solid var(--color-accent);
     outline-offset: 2px;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-edge) transparent;
+  }
+}
+
+/* Sliders: a thin track, filled up to the handle. The fill comes from `--fill`. */
+.slider {
+  height: 24px;
+  margin: 0;
+  background: none;
+  appearance: none;
+  cursor: pointer;
+}
+
+.slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--color-accent) var(--fill), var(--color-edge) var(--fill));
+}
+
+.slider::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--color-edge);
+}
+
+.slider::-moz-range-progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--color-accent);
+}
+
+.slider::-webkit-slider-thumb {
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border: 2px solid var(--color-accent);
+  border-radius: 50%;
+  background: var(--color-paper);
+  appearance: none;
+}
+
+.slider::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--color-accent);
+  border-radius: 50%;
+  background: var(--color-paper);
+}
+
+/* On and off switches: a check box underneath */
+.switch {
+  position: relative;
+  flex: none;
+  width: 30px;
+  height: 18px;
+  margin: 0;
+  border-radius: 9px;
+  background: var(--color-edge);
+  appearance: none;
+  cursor: pointer;
+}
+
+.switch::after {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--color-ink);
+  content: '';
+}
+
+.switch:checked {
+  background: var(--color-accent);
+}
+
+.switch:checked::after {
+  background: var(--color-on-accent);
+  transform: translateX(12px);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .switch,
+  .switch::after {
+    transition: background 0.15s, transform 0.15s;
+  }
+}
+
+@media (forced-colors: active) {
+  .switch,
+  .slider {
+    appearance: auto;
   }
 }
 
@@ -59,7 +195,7 @@
 .sensor-label {
   padding: 1px 6px 1px 5px;
   border-left: 5px solid var(--status);
-  background: rgb(247 249 246 / 0.93);
+  background: rgb(9 14 20 / 0.84);
   color: var(--color-ink);
   font-variant-numeric: tabular-nums;
 }
@@ -69,21 +205,46 @@
   top: 0;
   left: 0;
   padding: 4px 9px;
-  background: var(--color-ink);
-  color: #fff;
+  border: 1px solid var(--color-accent);
+  background: rgb(9 14 20 / 0.92);
+  color: var(--color-ink);
   pointer-events: none;
 }
 
 /* 2D view */
 .zone-label {
   padding: 2px 7px;
-  background: rgb(247 249 246 / 0.93);
+  background: rgb(9 14 20 / 0.84);
   color: var(--color-ink);
   pointer-events: none;
 }
 
-.maplibregl-map {
+/* The map library brings its own styles later, so these need to be more exact. */
+.maplibregl-map.maplibregl-map {
   font-family: var(--font-sans);
+}
+
+.maplibregl-map .maplibregl-ctrl-group:not(:empty) {
+  border: 1px solid var(--color-edge);
+  background: var(--color-paper);
+  box-shadow: none;
+}
+
+.maplibregl-map .maplibregl-ctrl-group button + button {
+  border-top-color: var(--color-edge);
+}
+
+.maplibregl-map .maplibregl-ctrl-group .maplibregl-ctrl-icon {
+  filter: invert(0.88);
+}
+
+.maplibregl-map .maplibregl-ctrl.maplibregl-ctrl-attrib {
+  background: rgb(9 14 20 / 0.84);
+  color: var(--color-slate);
+}
+
+.maplibregl-map .maplibregl-ctrl.maplibregl-ctrl-attrib a {
+  color: var(--color-ink);
 }
 
 .zone-label small {
@@ -98,8 +259,8 @@
   height: 18px;
   border: 3px solid #fff;
   border-radius: 50%;
-  background: var(--color-ink);
-  box-shadow: 0 0 0 1px var(--color-ink);
+  background: var(--color-chart);
+  box-shadow: 0 0 0 1px var(--color-well);
   cursor: grab;
 }
 
@@ -149,7 +310,7 @@
 
 /* Day and season ribbons */
 .day-ribbon:has(:focus-visible) {
-  outline: 3px solid var(--color-sun);
+  outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
 
@@ -192,7 +353,7 @@
   width: 4px;
   border-radius: 2px;
   background: var(--color-ink);
-  box-shadow: 0 0 0 2px #fff;
+  box-shadow: 0 0 0 2px var(--color-paper);
   pointer-events: none;
   transform: translateX(-50%);
 }

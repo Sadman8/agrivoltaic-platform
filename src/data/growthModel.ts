@@ -1,11 +1,12 @@
 import type { CropKind, CropZone, ZoneGrowth } from '../types/platform';
-import { lightOn, type Spot } from './cropLight';
+import { lightOn, openLightOn, type Spot } from './cropLight';
 import { CROPS } from './crops';
+import { SHADE_GROUP, shadeResponse } from './shadeResponse';
 import { meanTemperature, nightTemperature } from './weather';
 
 /**
  * Grows each crop one day at a time. Warmth moves it on in age, light builds its size, and heat
- * takes some of the harvest away.
+ * takes some of the harvest away. What the shade of the panels does comes from field trials.
  */
 
 const DAY_MS = 86_400_000;
@@ -32,8 +33,8 @@ export function yearlyDay(monthDay: string, year: number): number {
 }
 
 /**
- * Growth for one day's light, from 0 to 1. The first light counts most: a crop reaches 80% at the
- * bottom of the range it likes, and more light adds less and less.
+ * Growth in the open for one day's light, from 0 to 1. The first light counts most: a crop reaches
+ * 80% at the bottom of the range it likes, and more light adds less and less.
  */
 function lightResponse(mol: number, enough: number): number {
   return 1 - Math.exp((-1.609 * Math.max(0, mol - 2)) / (enough - 2));
@@ -51,8 +52,11 @@ export interface Season {
   /** Age (0 planted, 1 ready) and share of a full crop, for each day since planting. */
   age: number[];
   mass: number[];
-  /** Average daily light until harvest, in mol/m2. */
+  /** Average daily light until harvest, in mol/m2, here and without panels. */
   light: number;
+  openLight: number;
+  /** Share of the harvest lost to the shade of the panels; below zero when shade helps. */
+  shadeLoss: number;
   /** Share of the harvest lost to heat. */
   heatLoss: number;
   /** The coldest night until harvest, in °C. */
@@ -70,25 +74,33 @@ export function growSeason(kind: CropKind, spot: Spot, planted: number): Season 
   const age = [0];
   const mass = [0];
   let lightSum = 0;
+  let openSum = 0;
+  let sunny = 0;
   let cool = 0;
   let coldestNight = Infinity;
   let day = planted;
   while (age[age.length - 1] < 1 && day < planted + LONGEST_SEASON) {
     const date = dateOf(day);
     const mol = lightOn(day, spot);
+    const open = spot.shade ? openLightOn(day, spot) : mol;
     const temp = meanTemperature(date, origin.lat, climate) - cooler;
     const warm = Math.max(0, Math.min(1, (temp - warmth[0]) / (warmth[1] - warmth[0])));
     const tooHot = Math.max(0, Math.min(1, (temp - heat[0]) / (heat[1] - heat[0])));
-    const fed = lightResponse(mol, dailyLightRange[0]);
+    const bright = lightResponse(open, dailyLightRange[0]);
+    const kept = open > 0 ? shadeResponse(SHADE_GROUP[kind], 1 - mol / open) : 1;
+    const fed = bright * kept;
 
     const before = age[age.length - 1];
     // Plants in the shade are also a little later.
     const now = Math.min(1, before + (warm * (0.65 + 0.35 * fed)) / daysToHarvest);
-    const gain = (buildUp(now) - buildUp(before)) * fed;
+    const step = buildUp(now) - buildUp(before);
+    const gain = step * fed;
+    sunny += step * bright;
     age.push(now);
     mass.push(mass[mass.length - 1] + gain * (1 - 0.75 * tooHot));
     cool += gain;
     lightSum += mol;
+    openSum += open;
     coldestNight = Math.min(coldestNight, nightTemperature(date, origin.lat, climate));
     day++;
   }
@@ -101,6 +113,8 @@ export function growSeason(kind: CropKind, spot: Spot, planted: number): Season 
     age,
     mass,
     light: lightSum / (age.length - 1),
+    openLight: openSum / (age.length - 1),
+    shadeLoss: sunny > 0 ? 1 - cool / sunny : 0,
     heatLoss: cool > 0 ? 1 - mass[mass.length - 1] / cool : 0,
     coldestNight,
   };
@@ -117,13 +131,16 @@ export const harvestOf = (season: Season): number =>
 
 export type Concern = 'none' | 'never' | 'cold' | 'dark' | 'hot';
 
+/** Losing more than this share of the harvest to shade or heat is worth a warning. */
+const WORTH_A_WARNING = 0.25;
+
 /** The main thing that holds a crop back in this season. */
 export function concernFor(kind: CropKind, season: Season): Concern {
   const { coldestNight, dailyLightRange } = CROPS[kind];
   if (season.ready === null) return 'never';
   if (season.coldestNight < coldestNight) return 'cold';
-  if (season.light < dailyLightRange[0]) return 'dark';
-  return season.heatLoss > 0.25 ? 'hot' : 'none';
+  if (season.light < dailyLightRange[0] || season.shadeLoss > WORTH_A_WARNING) return 'dark';
+  return season.heatLoss > WORTH_A_WARNING ? 'hot' : 'none';
 }
 
 /** The 1st and 15th of every month: the planting dates offered in the app. */
@@ -131,6 +148,9 @@ export const PLANTING_DATES = Array.from({ length: 24 }, (_, i) => {
   const month = String(Math.floor(i / 2) + 1).padStart(2, '0');
   return `${month}-${i % 2 ? '15' : '01'}`;
 });
+
+/** Of two dates with much the same harvest, the one with fewer days in the beds is better. */
+const DAY_IN_BEDS = 0.0003;
 
 /** The planting date that gives the biggest harvest on this ground. */
 export function bestPlanting(kind: CropKind, spot: Spot): string {
@@ -141,8 +161,9 @@ export function bestPlanting(kind: CropKind, spot: Spot): string {
   let most = -Infinity;
   for (const monthDay of PLANTING_DATES) {
     const season = growSeason(kind, spot, yearlyDay(monthDay, 2026));
-    const score = harvestOf(season) - (concernFor(kind, season) === 'cold' ? 0.5 : 0);
-    if (score > most + 0.005) {
+    const cold = concernFor(kind, season) === 'cold' ? 0.5 : 0;
+    const score = harvestOf(season) - cold - (season.age.length - 1) * DAY_IN_BEDS;
+    if (score > most) {
       most = score;
       best = monthDay;
     }

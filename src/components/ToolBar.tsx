@@ -1,14 +1,16 @@
-import { useEffect, type ReactNode } from 'react';
-import { usePlatformStore, type Tool } from '../store/usePlatformStore';
+import { Banknote, BookOpen, Columns2, FileText, LayoutGrid, Redo2, Undo2, type LucideIcon } from 'lucide-react';
+import { useEffect } from 'react';
+import { isPage, usePlatformStore, type Tool } from '../store/usePlatformStore';
 
-const TOOLS: { tool: Tool; label: string }[] = [
-  { tool: 'layout', label: 'Best layout' },
-  { tool: 'money', label: 'Money' },
-  { tool: 'compare', label: 'Compare' },
-  { tool: 'report', label: 'Report' },
+const TOOLS: { tool: Tool; label: string; Icon: LucideIcon }[] = [
+  { tool: 'layout', label: 'Best layout', Icon: LayoutGrid },
+  { tool: 'money', label: 'Money', Icon: Banknote },
+  { tool: 'compare', label: 'Compare', Icon: Columns2 },
+  { tool: 'report', label: 'Report', Icon: FileText },
+  { tool: 'research', label: 'Research', Icon: BookOpen },
 ];
 
-function StepButton(props: { label: string; keys: string; disabled: boolean; onClick: () => void; children: ReactNode }) {
+function StepButton(props: { label: string; keys: string; disabled: boolean; onClick: () => void; Icon: LucideIcon }) {
   return (
     <button
       type="button"
@@ -16,27 +18,24 @@ function StepButton(props: { label: string; keys: string; disabled: boolean; onC
       title={`${props.label} (${props.keys})`}
       disabled={props.disabled}
       onClick={props.onClick}
-      className="grid size-9 place-items-center rounded hover:bg-mist disabled:opacity-35 disabled:hover:bg-transparent"
+      className="grid size-8 place-items-center rounded-md text-slate hover:bg-mist hover:text-ink disabled:opacity-35 disabled:hover:bg-transparent"
     >
-      <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-        {props.children}
-      </svg>
+      <props.Icon className="size-4" aria-hidden="true" />
     </button>
   );
 }
 
-/** Undo, redo and the planning tools. */
-export function ToolBar() {
+/** Undo and redo, with their keys. */
+export function StepButtons() {
   const canUndo = usePlatformStore((s) => s.past.length > 0);
   const canRedo = usePlatformStore((s) => s.future.length > 0);
-  const open = usePlatformStore((s) => s.tool);
-  const { undo, redo, openTool } = usePlatformStore.getState();
+  const { undo, redo } = usePlatformStore.getState();
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
-      // The report shows one design; it should not change behind a reader's back.
-      if (usePlatformStore.getState().tool === 'report') return;
+      // A page covers the field; it should not change behind a reader's back.
+      if (isPage(usePlatformStore.getState().tool)) return;
       // Text boxes have their own undo.
       const at = e.target as HTMLElement;
       if (at.closest?.('textarea, input:not([type=range], [type=checkbox], [type=radio]), dialog')) return;
@@ -51,30 +50,36 @@ export function ToolBar() {
   }, []);
 
   return (
-    <div className="contents md:flex md:items-center md:gap-3">
-      <div className="flex">
-        <StepButton label="Undo" keys="Ctrl+Z" disabled={!canUndo} onClick={undo}>
-          <path d="M5.5 2.5L2 6l3.5 3.5M2 6h7.5a4 4 0 010 8H6" />
-        </StepButton>
-        <StepButton label="Redo" keys="Ctrl+Y" disabled={!canRedo} onClick={redo}>
-          <path d="M10.5 2.5L14 6l-3.5 3.5M14 6H6.500a4 4 0 000 8H10" />
-        </StepButton>
-      </div>
-      <nav aria-label="Planning tools" className="flex">
-        {TOOLS.map(({ tool, label }) => (
-          <button
-            key={tool}
-            type="button"
-            aria-pressed={open === tool}
-            onClick={() => openTool(open === tool ? null : tool)}
-            className={`rounded px-2.5 py-1.5 text-sm font-medium whitespace-nowrap ${
-              open === tool ? 'bg-mist' : 'hover:bg-mist'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </nav>
+    <div className="flex shrink-0">
+      <StepButton label="Undo" keys="Ctrl+Z" disabled={!canUndo} onClick={undo} Icon={Undo2} />
+      <StepButton label="Redo" keys="Ctrl+Y" disabled={!canRedo} onClick={redo} Icon={Redo2} />
     </div>
+  );
+}
+
+/** The planning tools: a rail beside the field, or a bar above it on a phone. */
+export function ToolRail() {
+  const open = usePlatformStore((s) => s.tool);
+  const openTool = usePlatformStore((s) => s.openTool);
+  return (
+    <nav
+      aria-label="Planning tools"
+      className="flex shrink-0 gap-1 border-b border-line bg-paper p-1 md:absolute md:top-3 md:right-3 md:w-20 md:flex-col md:rounded-md md:border md:border-edge md:shadow-panel"
+    >
+      {TOOLS.map(({ tool, label, Icon }) => (
+        <button
+          key={tool}
+          type="button"
+          aria-pressed={open === tool}
+          onClick={() => openTool(open === tool ? null : tool)}
+          className={`flex flex-1 flex-col items-center gap-1 rounded px-1 py-1.5 text-xs whitespace-nowrap md:py-2.5 ${
+            open === tool ? 'bg-accent/15 font-medium text-accent' : 'text-slate hover:bg-mist hover:text-ink'
+          }`}
+        >
+          <Icon className="size-4.5" strokeWidth={1.75} aria-hidden="true" />
+          {label}
+        </button>
+      ))}
+    </nav>
   );
 }

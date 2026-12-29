@@ -58,7 +58,7 @@ export function SeasonRibbon({ date, onPick }: { date: string; onPick: (date: st
         </p>
       </div>
       <div className="min-w-0 flex-1">
-        <div className="day-ribbon relative h-20 rounded-md bg-white">
+        <div className="day-ribbon relative h-20 rounded-md bg-well">
           <svg
             viewBox={`0 0 ${days} ${lines.length}`}
             preserveAspectRatio="none"
@@ -72,7 +72,7 @@ export function SeasonRibbon({ date, onPick }: { date: string; onPick: (date: st
                   x={Date.UTC(year, i, 1) / 86_400_000 - start}
                   width={(Date.UTC(year, i + 1, 1) - Date.UTC(year, i, 1)) / 86_400_000}
                   height={lines.length}
-                  fill="var(--color-mist)"
+                  fill="var(--color-raise)"
                 />
               ),
             )}

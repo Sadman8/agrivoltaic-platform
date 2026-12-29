@@ -1,3 +1,4 @@
+import { LocateFixed, X } from 'lucide-react';
 import { useEffect, useMemo } from 'react';
 import { openSpot, spotOf } from '../data/cropLight';
 import { adviceFor } from '../data/growthAdvice';
@@ -17,7 +18,7 @@ import { siteClock } from '../geo/sunPosition';
 import { usePlatformStore } from '../store/usePlatformStore';
 import type { CropZone, SensorNode, Status, TelemetryFrame } from '../types/platform';
 import { PlantingSelect } from './PlantingSelect';
-import { Readings, StatusLine } from './Readings';
+import { inputBox, mainButton, Readings, StatusLine } from './Readings';
 import { RowEditor } from './RowEditor';
 import { SeasonShape } from './SeasonShape';
 
@@ -38,7 +39,7 @@ function RangeBar(props: {
     <div>
       <div className="flex justify-between">
         <span className="text-slate">{props.label}</span>
-        <span className="font-medium tabular-nums">{props.text}</span>
+        <span className="font-mono text-sm">{props.text}</span>
       </div>
       <div className="relative mt-1.5 h-2 rounded-full bg-line">
         <span
@@ -75,14 +76,14 @@ function Growth({ zone, frame, date }: { zone: CropZone; frame: TelemetryFrame; 
     <>
       <div>
         <div className="flex items-baseline justify-between gap-3">
-          <p className="text-lg leading-snug font-medium">{growth.stage}</p>
+          <p className="text-base leading-snug font-medium">{growth.stage}</p>
           {growth.standing && (
             <p className="shrink-0 text-sm text-slate tabular-nums">Day {growth.day}</p>
           )}
         </div>
         {growth.standing ? (
           <>
-            <div className="relative mt-2 h-10 rounded-sm bg-mist">
+            <div className="relative mt-2 h-10 rounded-sm bg-well">
               <svg
                 viewBox={`0 0 ${span} 1`}
                 preserveAspectRatio="none"
@@ -121,7 +122,7 @@ function Growth({ zone, frame, date }: { zone: CropZone; frame: TelemetryFrame; 
           value={zone.plantedAtBest ? '' : zone.planted}
           best={bestPlanting(zone.plant, spot)}
           onChange={(day) => setPlantingDay(zone.planting, day)}
-          className="min-w-0 rounded border border-line bg-white px-2 py-1.5"
+          className={`min-w-0 px-2 py-1.5 ${inputBox}`}
         />
       </label>
     </>
@@ -219,7 +220,7 @@ export function InspectorDrawer() {
   if (tool || walking) return null;
   if (!type || !telemetry) {
     return (
-      <p className="pointer-events-none absolute top-3 right-3 hidden max-w-64 rounded-md bg-paper/95 px-3 py-2 text-sm shadow-panel md:block">
+      <p className="pointer-events-none absolute top-3 right-26 hidden max-w-64 rounded-md border border-edge bg-paper/95 px-3 py-2 text-sm shadow-panel md:block">
         Click a crop or a sensor to see its readings. Click a panel row to change it.
       </p>
     );
@@ -234,30 +235,29 @@ export function InspectorDrawer() {
   return (
     <aside
       aria-label="Details"
-      className="fixed inset-x-2 bottom-2 z-10 max-h-[58dvh] overflow-y-auto rounded-md bg-paper shadow-panel md:absolute md:inset-x-auto md:top-3 md:right-3 md:bottom-auto md:z-auto md:max-h-[calc(100%-1.5rem)] md:w-80"
+      className="fixed inset-x-2 bottom-2 z-10 max-h-[58dvh] overflow-y-auto rounded-md border border-edge bg-paper shadow-panel md:absolute md:inset-x-auto md:top-3 md:right-26 md:bottom-auto md:z-auto md:max-h-[calc(100%-1.5rem)] md:w-80"
     >
-      <header className="flex items-start justify-between gap-3 px-4 pt-3">
-        <h2 className="font-condensed text-2xl leading-tight font-semibold">{item.name}</h2>
+      <header className="flex items-start justify-between gap-3 border-b border-line px-4 py-2.5">
+        <h2 className="mt-1 text-base leading-snug font-semibold">{item.name}</h2>
         <button
           type="button"
           onClick={clearSelection}
           aria-label="Close details"
           className="-mr-1.5 grid size-8 shrink-0 place-items-center rounded hover:bg-mist"
         >
-          <svg viewBox="0 0 12 12" className="size-3" stroke="currentColor" strokeWidth="2">
-            <path d="M1 1l10 10M11 1L1 11" />
-          </svg>
+          <X className="size-4" aria-hidden="true" />
         </button>
       </header>
-      <div className="space-y-3 px-4 pt-2 pb-4">
+      <div className="space-y-3 px-4 pt-3 pb-4">
         {row && <RowEditor row={row} frame={telemetry} />}
         {zone && <ZoneDetails zone={zone} frame={telemetry} />}
         {sensor && <SensorDetails sensor={sensor} frame={telemetry} />}
         <button
           type="button"
           onClick={focusSelection}
-          className="w-full rounded bg-ink px-3 py-2 font-medium text-white hover:bg-cell"
+          className={`flex w-full items-center justify-center gap-2 ${mainButton}`}
         >
+          <LocateFixed className="size-4" aria-hidden="true" />
           Zoom in here
         </button>
       </div>

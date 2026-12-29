@@ -1,3 +1,4 @@
+import { Footprints, Square } from 'lucide-react';
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { usePlatformStore } from '../store/usePlatformStore';
 import { stick } from '../three/Walker';
@@ -36,7 +37,7 @@ function ThumbPad() {
       onPointerUp={end}
       onPointerCancel={end}
       aria-hidden="true"
-      className="absolute bottom-16 left-5 grid size-28 touch-none place-items-center rounded-full bg-paper/60 shadow-panel"
+      className="absolute bottom-16 left-5 grid size-28 touch-none place-items-center rounded-full border border-edge bg-paper/60 shadow-panel"
     >
       <span className="size-12 rounded-full bg-ink/80" style={{ transform: `translate(${at.x}px, ${at.y}px)` }} />
     </div>
@@ -63,12 +64,17 @@ export function WalkControls() {
             openTool(null);
             setWalking(!walking);
           }}
-          className="shrink-0 rounded-md bg-paper/95 px-3 py-2 text-sm font-medium shadow-panel hover:bg-white"
+          className="flex shrink-0 items-center gap-2 rounded-md border border-edge bg-paper/95 px-3 py-2 text-sm font-medium shadow-panel hover:border-accent"
         >
+          {walking ? (
+            <Square className="size-4 text-accent" aria-hidden="true" />
+          ) : (
+            <Footprints className="size-4 text-accent" aria-hidden="true" />
+          )}
           {walking ? 'Stop walking' : 'Walk in the field'}
         </button>
         {walking && (
-          <p className="rounded-md bg-paper/95 px-3 py-2 text-sm shadow-panel">
+          <p className="rounded-md border border-edge bg-paper/95 px-3 py-2 text-sm shadow-panel">
             {touch
               ? 'Push the round pad to walk. Drag the picture to look around.'
               : 'Walk with W A S D or the up and down arrows. Turn with left and right, or drag to look around. Hold Shift to run.'}

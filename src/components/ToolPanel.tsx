@@ -1,9 +1,11 @@
+import { X } from 'lucide-react';
 import { useCallback, useEffect } from 'react';
-import { usePlatformStore } from '../store/usePlatformStore';
+import { isPage, usePlatformStore } from '../store/usePlatformStore';
 import { CompareTool } from './CompareTool';
 import { LayoutTool } from './LayoutTool';
 import { MoneyTool } from './MoneyTool';
 import { Report } from './Report';
+import { Research } from './Research';
 
 const PANELS = {
   layout: { title: 'Best layout', Tool: LayoutTool },
@@ -18,7 +20,7 @@ export function ToolPanel() {
   const close = useCallback(() => openTool(null), [openTool]);
 
   useEffect(() => {
-    if (!tool || tool === 'report') return;
+    if (!tool || isPage(tool)) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') close();
     };
@@ -28,26 +30,25 @@ export function ToolPanel() {
 
   if (!tool) return null;
   if (tool === 'report') return <Report onClose={close} />;
+  if (tool === 'research') return <Research onClose={close} />;
   const { title, Tool } = PANELS[tool];
   return (
     <aside
       aria-label={title}
-      className="fixed inset-x-2 bottom-2 z-10 max-h-[72dvh] overflow-y-auto rounded-md bg-paper shadow-panel md:absolute md:inset-x-auto md:top-3 md:right-3 md:bottom-auto md:z-auto md:max-h-[calc(100%-1.5rem)] md:w-[25rem]"
+      className="fixed inset-x-2 bottom-2 z-10 max-h-[72dvh] overflow-y-auto rounded-md border border-edge bg-paper shadow-panel md:absolute md:inset-x-auto md:top-3 md:right-26 md:bottom-auto md:z-auto md:max-h-[calc(100%-1.5rem)] md:w-[25rem]"
     >
-      <header className="flex items-start justify-between gap-3 px-4 pt-3">
-        <h2 className="font-condensed text-2xl leading-tight font-semibold">{title}</h2>
+      <header className="flex items-start justify-between gap-3 border-b border-line px-4 py-2.5">
+        <h2 className="mt-1 text-base leading-snug font-semibold">{title}</h2>
         <button
           type="button"
           onClick={close}
           aria-label={`Close ${title.toLowerCase()}`}
           className="-mr-1.5 grid size-8 shrink-0 place-items-center rounded hover:bg-mist"
         >
-          <svg viewBox="0 0 12 12" className="size-3" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-            <path d="M1 1l10 10M11 1L1 11" />
-          </svg>
+          <X className="size-4" aria-hidden="true" />
         </button>
       </header>
-      <div className="space-y-3 px-4 pt-2 pb-4">
+      <div className="space-y-3 px-4 pt-3 pb-4">
         <Tool />
       </div>
     </aside>

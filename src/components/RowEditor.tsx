@@ -3,7 +3,7 @@ import { addRowLike, changeRow, likeThisRow, nudgeRow, removeRow } from '../data
 import { yearlyPower } from '../data/solarYield';
 import { usePlatformStore } from '../store/usePlatformStore';
 import type { PanelRow, TelemetryFrame } from '../types/platform';
-import { quietButton, Readings, Slider, StatusLine } from './Readings';
+import { Choices, quietButton, Readings, Slider, StatusLine } from './Readings';
 
 function tiltText(deg: number): string {
   if (Math.abs(deg) < 1) return 'Flat';
@@ -26,7 +26,7 @@ function Place({ row }: { row: PanelRow }) {
   const gap = (name: string, m: number | null) => (
     <p>
       <span className="text-slate">{name}</span>{' '}
-      <span className="font-medium tabular-nums">{m === null ? 'no row' : metres(m)}</span>
+      <span className="font-mono text-sm">{m === null ? 'no row' : metres(m)}</span>
     </p>
   );
   return (
@@ -41,7 +41,7 @@ function Place({ row }: { row: PanelRow }) {
               onClick={() => nudgeRow(row.id, dx, dz)}
               aria-label={`Move half a metre ${label}`}
               title={`Half a metre ${label}`}
-              className={`grid size-9 place-items-center rounded border border-line bg-white hover:bg-mist ${place}`}
+              className={`grid size-9 place-items-center rounded-md border border-edge bg-raise hover:border-accent ${place}`}
             >
               <svg viewBox="0 0 12 12" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
                 <path d={path} />
@@ -104,22 +104,19 @@ export function RowEditor({ row, frame }: { row: PanelRow; frame: TelemetryFrame
       />
       <div>
         <p className="text-slate">Tilt</p>
-        <div role="group" aria-label="Tilt" className="mt-1 flex rounded bg-mist p-0.5 text-sm">
-          {[
-            { on: follows, label: 'Follows the sun', set: () => changeRow(id, { tilt: 'sun' }) },
-            { on: !follows, label: 'Fixed', set: () => follows && changeRow(id, { tilt: Math.round(now / 5) * 5 }) },
-          ].map(({ on, label, set }) => (
-            <button
-              key={label}
-              type="button"
-              aria-pressed={on}
-              onClick={set}
-              className={`flex-1 rounded px-2.5 py-1 font-medium ${on ? 'bg-ink text-white' : 'hover:bg-white'}`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <Choices
+          label="Tilt"
+          className="mt-1"
+          value={follows ? 'sun' : 'fixed'}
+          options={[
+            { value: 'sun', label: 'Follows the sun' },
+            { value: 'fixed', label: 'Fixed' },
+          ]}
+          onChange={(to) => {
+            if (to === 'sun') changeRow(id, { tilt: 'sun' });
+            else if (follows) changeRow(id, { tilt: Math.round(now / 5) * 5 });
+          }}
+        />
         {!follows && (
           <div className="mt-2">
             <Slider

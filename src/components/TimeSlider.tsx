@@ -1,8 +1,10 @@
+import { Pause, Play } from 'lucide-react';
 import { useEffect } from 'react';
 import { dateOf, dayNumber, formatDayShort } from '../data/growthModel';
 import { formatClock, siteClock, siteTimeToIso } from '../geo/sunPosition';
 import { usePlatformStore } from '../store/usePlatformStore';
 import { DayRibbon } from './DayRibbon';
+import { Choices, inputBox } from './Readings';
 import { SeasonRibbon } from './SeasonRibbon';
 
 const DAY_STEP_MIN = 3;
@@ -11,8 +13,8 @@ const SEASON_TICK_MS = 90;
 const NOON = 720;
 
 const TIMELINES = [
-  { timeline: 'day', label: 'Day' },
-  { timeline: 'season', label: 'Season' },
+  { value: 'day', label: 'Day' },
+  { value: 'season', label: 'Season' },
 ] as const;
 
 /** Moves the clock along while playing: through the hours of one day, or day after day. */
@@ -57,19 +59,21 @@ export function TimeSlider() {
 
   return (
     <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-stretch sm:gap-4">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 sm:w-40 sm:flex-col sm:flex-nowrap sm:items-start sm:justify-between sm:gap-1">
+      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-2 sm:w-40 sm:flex-col sm:flex-nowrap sm:items-start sm:justify-between sm:gap-1">
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={togglePlay}
             aria-label={playing ? `Pause the ${what}` : `Play the ${what}`}
-            className="grid size-9 place-items-center rounded-full bg-ink text-white hover:bg-cell"
+            className="grid size-9 place-items-center rounded-full bg-accent text-on-accent hover:brightness-110"
           >
-            <svg viewBox="0 0 16 16" className="size-4" fill="currentColor" aria-hidden="true">
-              {playing ? <path d="M3 2h4v12H3zM9 2h4v12H9z" /> : <path d="M4 2l10 6-10 6z" />}
-            </svg>
+            {playing ? (
+              <Pause className="size-4" fill="currentColor" aria-hidden="true" />
+            ) : (
+              <Play className="size-4 translate-x-px" fill="currentColor" aria-hidden="true" />
+            )}
           </button>
-          <output className="font-condensed text-3xl leading-none font-semibold tabular-nums">
+          <output className="font-mono text-lg leading-none sm:text-2xl whitespace-nowrap">
             {byDay ? formatClock(minutes) : formatDayShort(dayNumber(date))}
           </output>
         </div>
@@ -81,7 +85,7 @@ export function TimeSlider() {
             onChange={(e) => {
               if (e.target.value) setActiveDateTime(siteTimeToIso(e.target.value, minutes, timeZone));
             }}
-            className="w-32 rounded border border-line bg-white px-1.5 py-0.5 text-sm"
+            className={`w-29 px-2 sm:w-34 py-0.5 text-sm ${inputBox}`}
           />
         ) : (
           <input
@@ -92,24 +96,10 @@ export function TimeSlider() {
               const [h, m] = e.target.value.split(':').map(Number);
               if (e.target.value) setActiveDateTime(siteTimeToIso(date, h * 60 + m, timeZone));
             }}
-            className="w-32 rounded border border-line bg-white px-1.5 py-0.5 text-sm"
+            className={`w-28 px-2 sm:w-34 py-0.5 text-sm ${inputBox}`}
           />
         )}
-        <div role="group" aria-label="Move through" className="flex rounded bg-mist p-0.5 text-sm">
-          {TIMELINES.map((t) => (
-            <button
-              key={t.timeline}
-              type="button"
-              aria-pressed={timeline === t.timeline}
-              onClick={() => setTimeline(t.timeline)}
-              className={`rounded px-2.5 py-0.5 font-medium ${
-                timeline === t.timeline ? 'bg-ink text-white' : 'hover:bg-white'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
+        <Choices label="Move through" value={timeline} options={TIMELINES} onChange={setTimeline} />
       </div>
 
       {byDay ? (

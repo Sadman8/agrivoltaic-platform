@@ -17,15 +17,15 @@ export function WeatherSwitch() {
 
   return (
     <div className="mt-2 border-t border-line pt-2">
-      <label className="flex cursor-pointer items-center gap-2.5 py-1">
+      <label className="flex cursor-pointer items-center justify-between gap-2.5 py-1">
+        Real past weather
         <input
           type="checkbox"
           checked={!!climate || loading}
           disabled={loading}
           onChange={() => void setRealWeather(!climate)}
-          className="size-4 accent-leaf"
+          className="switch"
         />
-        Real past weather
       </label>
       <p role="status" className="text-xs text-slate">
         {loading ? (

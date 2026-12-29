@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { STATUS_COLORS } from '../maps/layerSync';
 import type { Status } from '../types/platform';
 
@@ -20,7 +20,7 @@ export function Readings({ rows }: { rows: [string, string][] }) {
       {rows.map(([label, value]) => (
         <div key={label} className="flex justify-between gap-4 py-1.5">
           <dt className="text-slate">{label}</dt>
-          <dd className="text-right font-medium tabular-nums">{value}</dd>
+          <dd className="text-right font-mono text-sm">{value}</dd>
         </div>
       ))}
     </dl>
@@ -42,7 +42,7 @@ export function Slider(props: {
     <label className="block">
       <span className="flex justify-between gap-3">
         <span className="text-slate">{label}</span>
-        <span className="font-medium tabular-nums">{text}</span>
+        <span className="text-right font-mono text-sm">{text}</span>
       </span>
       <input
         type="range"
@@ -52,13 +52,49 @@ export function Slider(props: {
         value={value}
         aria-valuetext={text}
         onChange={(e) => onChange(Number(e.target.value))}
-        className="mt-1 block h-6 w-full accent-cell"
+        style={{ '--fill': `${((value - min) / (max - min || 1)) * 100}%` } as CSSProperties}
+        className="slider mt-0.5 block w-full"
       />
     </label>
   );
 }
 
+/** Two or more choices side by side, one of them on. */
+export function Choices<T extends string>(props: {
+  label: string;
+  value: T;
+  options: readonly { value: T; label: string; icon?: ReactNode }[];
+  onChange: (value: T) => void;
+  className?: string;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={props.label}
+      className={`flex rounded-md border border-edge bg-well p-0.5 text-sm ${props.className ?? ''}`}
+    >
+      {props.options.map(({ value, label, icon }) => (
+        <button
+          key={value}
+          type="button"
+          aria-pressed={props.value === value}
+          onClick={() => props.onChange(value)}
+          className={`flex flex-1 items-center justify-center gap-1.5 rounded px-2.5 py-1 whitespace-nowrap ${
+            props.value === value
+              ? 'bg-mist font-medium text-ink ring-1 ring-edge ring-inset'
+              : 'text-slate hover:text-ink'
+          }`}
+        >
+          {icon}
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export const inputBox = 'rounded-md border border-edge bg-well';
 export const quietButton =
-  'rounded border border-line bg-white px-3 py-1.5 text-sm font-medium hover:bg-mist disabled:opacity-40 disabled:hover:bg-white';
+  'rounded-md border border-edge bg-raise px-3 py-1.5 text-sm font-medium hover:border-accent disabled:opacity-40 disabled:hover:border-edge';
 export const mainButton =
-  'rounded bg-ink px-3 py-2 font-medium text-white hover:bg-cell disabled:opacity-40 disabled:hover:bg-ink';
+  'rounded-md bg-accent px-3 py-2 font-medium text-on-accent hover:brightness-110 disabled:opacity-40 disabled:hover:brightness-100';

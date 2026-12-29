@@ -13,6 +13,7 @@ import { usePlatformStore } from '../store/usePlatformStore';
 import type { CropKind, FieldSpec, LngLat, SiteLayout } from '../types/platform';
 import { FieldPlan } from './FieldPlan';
 import { PlantingSelect } from './PlantingSelect';
+import { Choices, inputBox, mainButton, quietButton } from './Readings';
 
 // The map library is only downloaded once someone draws a field.
 const ShapeMap = lazy(() => import('./ShapeMap'));
@@ -33,7 +34,7 @@ interface Draft {
   plantingDays: string[];
 }
 
-const input = 'mt-1 w-full rounded border border-line bg-white px-2.5 py-2';
+const input = `mt-1 w-full px-2.5 py-2 ${inputBox}`;
 
 function toDraft(spec: FieldSpec | null): Draft {
   return {
@@ -223,10 +224,10 @@ export function FieldDialog({ spec, onClose }: { spec: FieldSpec | null; onClose
       ref={dialog}
       onClose={onClose}
       aria-labelledby="field-dialog-title"
-      className="m-auto max-h-[calc(100dvh-1.5rem)] w-[min(38rem,calc(100vw-1.5rem))] overflow-y-auto rounded-md bg-paper p-0 text-ink shadow-panel backdrop:bg-ink/55"
+      className="m-auto max-h-[calc(100dvh-1.5rem)] w-[min(38rem,calc(100vw-1.5rem))] overflow-y-auto rounded-lg border border-edge bg-paper p-0 text-ink shadow-panel backdrop:bg-black/65"
     >
       <form onSubmit={submit} className="space-y-4 p-5">
-        <h2 id="field-dialog-title" className="font-condensed text-2xl font-semibold">
+        <h2 id="field-dialog-title" className="text-lg font-semibold">
           {spec ? `Edit ${spec.name}` : 'Add a field'}
         </h2>
         {layout ? (
@@ -285,7 +286,7 @@ export function FieldDialog({ spec, onClose }: { spec: FieldSpec | null; onClose
               type="button"
               onClick={locate}
               disabled={locating === 'busy' || !!corners?.length}
-              className="rounded border border-line bg-white px-3 py-1.5 text-sm font-medium hover:bg-mist disabled:opacity-60"
+              className={quietButton}
             >
               {locating === 'busy' ? 'Finding you' : 'Use where I am now'}
             </button>
@@ -319,22 +320,18 @@ export function FieldDialog({ spec, onClose }: { spec: FieldSpec | null; onClose
 
         <fieldset className="space-y-2">
           <legend className="mb-1 font-medium">Its shape</legend>
-          <div role="group" aria-label="Shape" className="flex rounded bg-mist p-0.5 text-sm">
-            {[
-              { on: !corners, label: 'Rectangle', set: () => setCorners(null) },
-              { on: !!corners, label: 'Draw it on the map', set: () => corners ?? setCorners([]) },
-            ].map(({ on, label, set: choose }) => (
-              <button
-                key={label}
-                type="button"
-                aria-pressed={on}
-                onClick={choose}
-                className={`flex-1 rounded px-2.5 py-1.5 font-medium ${on ? 'bg-ink text-white' : 'hover:bg-white'}`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          <Choices
+            label="Shape"
+            value={corners ? 'drawn' : 'rectangle'}
+            options={[
+              { value: 'rectangle', label: 'Rectangle' },
+              { value: 'drawn', label: 'Draw it on the map' },
+            ]}
+            onChange={(to) => {
+              if (to === 'rectangle') setCorners(null);
+              else if (!corners) setCorners([]);
+            }}
+          />
           {corners && (
             <>
               <p className="text-sm text-slate">
@@ -349,7 +346,7 @@ export function FieldDialog({ spec, onClose }: { spec: FieldSpec | null; onClose
                   type="button"
                   disabled={!corners.length}
                   onClick={() => setCorners(corners.slice(0, -1))}
-                  className="rounded border border-line bg-white px-3 py-1.5 text-sm font-medium hover:bg-mist disabled:opacity-40"
+                  className={quietButton}
                 >
                   Take back the last corner
                 </button>
@@ -357,7 +354,7 @@ export function FieldDialog({ spec, onClose }: { spec: FieldSpec | null; onClose
                   type="button"
                   disabled={!corners.length}
                   onClick={() => setCorners([])}
-                  className="rounded border border-line bg-white px-3 py-1.5 text-sm font-medium hover:bg-mist disabled:opacity-40"
+                  className={quietButton}
                 >
                   Start again
                 </button>
@@ -431,7 +428,7 @@ export function FieldDialog({ spec, onClose }: { spec: FieldSpec | null; onClose
                       aria-label={`Crop ${i + 1}`}
                       value={crop}
                       onChange={(e) => change([e.target.value as CropKind, planted])}
-                      className="min-w-0 basis-full rounded border border-line bg-white px-2.5 py-2 sm:flex-1 sm:basis-0"
+                      className={`min-w-0 basis-full px-2.5 py-2 sm:flex-1 sm:basis-0 ${inputBox}`}
                     >
                       {CROP_KINDS.map((k) => (
                         <option key={k} value={k}>
@@ -444,13 +441,13 @@ export function FieldDialog({ spec, onClose }: { spec: FieldSpec | null; onClose
                       value={planted}
                       best={best}
                       onChange={(day) => change([crop, day])}
-                      className="min-w-0 flex-1 rounded border border-line bg-white px-2.5 py-2"
+                      className={`min-w-0 flex-1 px-2.5 py-2 ${inputBox}`}
                     />
                     <button
                       type="button"
                       disabled={draft.crops.length <= LIMITS.crops[0]}
                       onClick={() => setCrops(cropLines.filter((_, j) => j !== i))}
-                      className="rounded border border-line bg-white px-3 text-sm hover:bg-mist disabled:opacity-40"
+                      className={quietButton}
                     >
                       Remove<span className="sr-only"> crop {i + 1}</span>
                     </button>
@@ -472,7 +469,7 @@ export function FieldDialog({ spec, onClose }: { spec: FieldSpec | null; onClose
               const next = CROP_KINDS.find((k) => !draft.crops.includes(k)) ?? CROP_KINDS[0];
               setCrops([...cropLines, [next, '']]);
             }}
-            className="mt-2 rounded border border-line bg-white px-3 py-1.5 text-sm font-medium hover:bg-mist disabled:opacity-40"
+            className={`mt-2 ${quietButton}`}
           >
             Add a crop
           </button>
@@ -499,7 +496,7 @@ export function FieldDialog({ spec, onClose }: { spec: FieldSpec | null; onClose
                 removeField(spec.id);
                 onClose();
               }}
-              className="rounded bg-alert px-4 py-2 font-medium text-white"
+              className="rounded-md bg-alert px-4 py-2 font-medium text-on-accent"
             >
               Remove field
             </button>
@@ -525,7 +522,7 @@ export function FieldDialog({ spec, onClose }: { spec: FieldSpec | null; onClose
             <button
               type="submit"
               disabled={!!problem}
-              className="rounded bg-ink px-4 py-2 font-medium text-white hover:bg-cell disabled:opacity-40 disabled:hover:bg-ink"
+              className={mainButton}
             >
               {spec ? 'Save changes' : 'Add field'}
             </button>

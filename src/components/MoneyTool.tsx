@@ -3,10 +3,11 @@ import { CROPS } from '../data/crops';
 import { EXAMPLE_PRICES, formatMoney, formatMwh, moneyOf, resultsOf } from '../data/results';
 import { usePlatformStore } from '../store/usePlatformStore';
 import type { CropPrices, Prices } from '../types/platform';
-import { quietButton, Readings } from './Readings';
+import { inputBox, quietButton, Readings } from './Readings';
 
 /** Keeps the text while someone types, so "0." is not thrown away. */
-function NumberBox({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
+function NumberBox(props: { label: string; value: number; wide?: boolean; onChange: (v: number) => void }) {
+  const { label, value, wide, onChange } = props;
   const [text, setText] = useState(String(value));
   useEffect(() => {
     if (Number(text) !== value) setText(String(value));
@@ -26,7 +27,7 @@ function NumberBox({ label, value, onChange }: { label: string; value: number; o
         if (e.target.value !== '' && Number.isFinite(n) && n >= 0 && n <= 1e9) onChange(n);
       }}
       onBlur={() => setText(String(value))}
-      className="w-20 min-w-0 rounded border border-line bg-white px-2 py-1 text-right tabular-nums"
+      className={`${wide ? 'w-28' : 'w-20'} min-w-0 px-2 py-1 text-right font-mono text-sm ${inputBox}`}
     />
   );
 }
@@ -60,13 +61,13 @@ export function MoneyTool() {
   return (
     <>
       {!own && (
-        <p className="rounded bg-sun/20 px-3 py-2">
-          These are example prices, not real ones for your area. Type your own below.
+        <p className="rounded-md border border-sun/40 bg-sun/10 px-3 py-2">
+          These are example prices for Bangladesh, and some are rough guesses. Type your own below.
         </p>
       )}
       <div>
         <p className="text-slate">Left over in a year</p>
-        <p className="font-condensed text-3xl font-semibold tabular-nums">{show(money.yearly)}</p>
+        <p className="font-mono text-2xl font-medium">{show(money.yearly)}</p>
         <p className="text-sm text-slate">
           With crops and no panels it would be {show(money.yearlyWithout)}.
         </p>
@@ -105,13 +106,13 @@ export function MoneyTool() {
             value={currency}
             maxLength={5}
             onChange={(e) => set({ currency: e.target.value })}
-            className="w-20 rounded border border-line bg-white px-2 py-1 text-right"
+            className={`w-28 px-2 py-1 text-right ${inputBox}`}
           />
         </label>
         {general.map(({ key, name }) => (
           <div key={key} className="flex items-center justify-between gap-3">
             <span className="text-slate">{name}</span>
-            <NumberBox label={name} value={prices[key]} onChange={(v) => set({ [key]: v })} />
+            <NumberBox wide label={name} value={prices[key]} onChange={(v) => set({ [key]: v })} />
           </div>
         ))}
       </fieldset>

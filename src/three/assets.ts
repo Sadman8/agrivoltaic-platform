@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import type { CropKind } from '../types/platform';
 
 /** Surfaces that share one material; roughness and metalness travel with the model instead. */
 const SOLID: Record<string, [roughness: number, metalness: number]> = {
@@ -103,11 +104,37 @@ async function load(): Promise<SceneAssets> {
 
 let pending: Promise<SceneAssets> | null = null;
 
-/** Downloads the models and pictures once; switching fields reuses them. */
-export function loadAssets(): Promise<SceneAssets> {
+/** These plants have a file each, so only the ones in the field are downloaded. */
+const OWN_FILE: CropKind[] = ['rice', 'tomato', 'eggplant', 'onion', 'garlic', 'ginger', 'turmeric'];
+
+/**
+ * Downloads the models and pictures once, and the plants as fields need them; switching fields
+ * reuses them.
+ */
+export async function loadAssets(crops: CropKind[]): Promise<SceneAssets> {
   pending ??= load().catch((error: unknown) => {
     pending = null;
     throw error;
   });
-  return pending;
+  const extra = OWN_FILE.filter((k) => crops.includes(k));
+  const [assets, ...files] = await Promise.all([
+    pending,
+    ...extra.map((k) => plantFile(k)),
+  ]);
+  for (const file of files) for (const [name, model] of file) assets.models.set(name, model);
+  return assets;
+}
+
+const plantFiles = new Map<CropKind, Promise<Map<string, Model>>>();
+
+function plantFile(kind: CropKind): Promise<Map<string, Model>> {
+  let file = plantFiles.get(kind);
+  if (!file) {
+    file = new GLTFLoader()
+      .loadAsync(`${import.meta.env.BASE_URL}models/${kind}.glb`)
+      .then(({ scene }) => new Map(scene.children.map((node) => [node.name, toModel(node)])));
+    file.catch(() => plantFiles.delete(kind));
+    plantFiles.set(kind, file);
+  }
+  return file;
 }

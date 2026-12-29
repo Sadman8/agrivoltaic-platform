@@ -2,18 +2,18 @@ import { create } from 'zustand';
 import { designOf } from '../data/design';
 import { fetchClimate, knownClimate } from '../data/realWeather';
 import {
-  readDemoDesign,
   readDesigns,
   readFields,
   readOpenField,
+  readSampleDesigns,
   readSettings,
-  writeDemoDesign,
   writeDesigns,
   writeFields,
   writeOpenField,
+  writeSampleDesign,
   writeSettings,
 } from '../data/savedFields';
-import { DEMO_ID, DEMO_ORIGIN, layoutFor } from '../data/siteApi';
+import { DEMO_ID, isSample, layoutFor, SAMPLES } from '../data/siteApi';
 import { frameAt } from '../data/telemetrySocket';
 import { siteClock, siteTimeToIso } from '../geo/sunPosition';
 import { openingView, viewLink } from '../maps/layerSync';
@@ -34,17 +34,21 @@ import type {
   ViewMode,
 } from '../types/platform';
 
-export type Tool = 'layout' | 'money' | 'compare' | 'report';
+export type Tool = 'layout' | 'money' | 'compare' | 'report' | 'research';
+
+/** These two open as a whole page instead of beside the field. */
+export const isPage = (tool: Tool | null): tool is 'report' | 'research' =>
+  tool === 'report' || tool === 'research';
 
 export interface PlatformState {
   /** The field on screen. */
   layout: SiteLayout;
   /** Goes up each time a field is opened, so the views know to start afresh. */
   revision: number;
-  /** Fields this person added, next to the built-in demo. */
+  /** Fields this person added, next to the samples. */
   fields: FieldSpec[];
-  /** What was changed in the demo field. */
-  demoDesign: Design;
+  /** What was changed in the sample fields. */
+  sampleDesigns: Record<string, Design>;
   /** True when the browser refused to keep something. */
   notSaved: boolean;
   /** Designs kept to compare, for each field. */
@@ -105,7 +109,7 @@ export interface PlatformState {
   removeField: (id: string) => void;
 }
 
-type Kept = Pick<PlatformState, 'fields' | 'demoDesign' | 'settings'>;
+type Kept = Pick<PlatformState, 'fields' | 'sampleDesigns' | 'settings'>;
 
 const NOTHING: SelectedEntity = { type: null, id: null };
 const MOST_STEPS = 100;
@@ -115,17 +119,18 @@ let lastEdit = { key: '', at: 0 };
 
 function climateOf(id: string, { fields, settings }: Kept): Climate | undefined {
   if (!settings[id]?.realWeather) return undefined;
-  return knownClimate(fields.find((f) => f.id === id) ?? DEMO_ORIGIN);
+  const place = fields.find((f) => f.id === id) ?? (SAMPLES.find((s) => s.id === id) ?? SAMPLES[0]).origin;
+  return knownClimate(place);
 }
 
 const open = (id: string, kept: Kept): SiteLayout => {
-  const known = kept.fields.some((f) => f.id === id) ? id : DEMO_ID;
-  return layoutFor(known, kept.fields, kept.demoDesign, climateOf(known, kept));
+  const known = isSample(id) || kept.fields.some((f) => f.id === id) ? id : DEMO_ID;
+  return layoutFor(known, kept.fields, kept.sampleDesigns, climateOf(known, kept));
 };
 
 const kept: Kept = {
   fields: readFields(),
-  demoDesign: readDemoDesign(),
+  sampleDesigns: readSampleDesigns(),
   settings: readSettings(),
 };
 const firstLayout = open(readOpenField() ?? DEMO_ID, kept);
@@ -157,7 +162,7 @@ function entering(s: PlatformState, id: string, fields: FieldSpec[]): Partial<Pl
 /** What the open field's own design is now; parts that were never changed are left out. */
 function designNow(s: PlatformState): Design {
   const spec = s.fields.find((f) => f.id === s.layout.site.id);
-  const { rows, plantingDays } = spec ?? s.demoDesign;
+  const { rows, plantingDays } = spec ?? s.sampleDesigns[s.layout.site.id] ?? {};
   return { rows, plantingDays };
 }
 
@@ -167,21 +172,21 @@ export const hasOwnRows = (s: PlatformState): boolean => designNow(s).rows !== u
 /** Puts a design into the open field and keeps it, without starting the views afresh. */
 function redesigned(s: PlatformState, design: Design): Partial<PlatformState> {
   const { id, climate } = s.layout.site;
-  let { fields, demoDesign } = s;
+  let { fields, sampleDesigns } = s;
   let saved: boolean;
   if (fields.some((f) => f.id === id)) {
     fields = fields.map((f) => (f.id === id ? { ...f, ...design } : f));
     saved = writeFields(fields);
   } else {
-    demoDesign = design;
-    saved = writeDemoDesign(design);
+    sampleDesigns = { ...sampleDesigns, [id]: design };
+    saved = writeSampleDesign(id, design);
   }
-  const layout = layoutFor(id, fields, demoDesign, climate);
+  const layout = layoutFor(id, fields, sampleDesigns, climate);
   const { type, id: chosen } = s.selectedEntity;
   const gone = type === 'panel' && !layout.rows.some((r) => r.id === chosen);
   return {
     fields,
-    demoDesign,
+    sampleDesigns,
     layout,
     notSaved: !saved,
     rowProblem: null,
@@ -298,7 +303,7 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
     setRealWeather: async (on) => {
       const { site } = get().layout;
       const use = (s: PlatformState, climate: Climate | undefined): Partial<PlatformState> => {
-        const layout = layoutFor(site.id, s.fields, s.demoDesign, climate);
+        const layout = layoutFor(site.id, s.fields, s.sampleDesigns, climate);
         return { layout, telemetry: frameAt(s.activeDateTime, layout) };
       };
       if (!on) {

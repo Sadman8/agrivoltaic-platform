@@ -109,7 +109,7 @@ export function DayRibbon(props: {
           className="day-ribbon-input"
         />
       </div>
-      <div className="relative mt-1 h-4 text-xs text-slate tabular-nums" aria-hidden="true">
+      <div className="relative mt-1 h-4 font-mono text-xs text-slate" aria-hidden="true">
         {[3, 6, 9, 12, 15, 18, 21].map((h) => (
           <span key={h} className="absolute -translate-x-1/2" style={{ left: percent(h * 60) }}>
             {formatClock(h * 60)}

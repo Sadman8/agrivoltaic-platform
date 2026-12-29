@@ -10,7 +10,7 @@ import {
   type Concern,
   type Season,
 } from './growthModel';
-import { ROW_LIMITS } from './panels';
+import { evenRows, ROW_LIMITS, toRow, usualHealth } from './panels';
 import { yearlyPower } from './solarYield';
 
 /** What a whole field gives in a year: electricity, harvest and money. */
@@ -40,6 +40,41 @@ export interface Results {
   light: number;
   /** Crops below the panels that get too little light. */
   dark: number;
+  land: LandScore;
+}
+
+/**
+ * Whether the land does more with both on it than with one. Known as the land equivalent ratio: at
+ * 1.4, one hectare here gives as much as 1.4 hectares split between a farm and a solar park.
+ */
+export interface LandScore {
+  /** Harvest as a share of the same land with crops only. */
+  crops: number;
+  /** Power as a share of the same land with as many panels as it can hold. */
+  power: number;
+  total: number;
+}
+
+/** Rows this close together, in metres, are the closest the app tries: a field for power only. */
+export const CLOSEST_TRIED = 5.5;
+
+const solarOnly = new Map<string, number>();
+
+/** Yearly power of the same land when it is filled with panels and nothing has to grow there. */
+function mostPower(layout: SiteLayout): number {
+  const { origin, climate, outline } = layout.site;
+  const beds = layout.zones.filter((z) => z.underPanels).map((z) => z.strips);
+  const key = JSON.stringify([origin, climate?.key, outline, beds]);
+  let kwh = solarOnly.get(key);
+  if (kwh === undefined) {
+    const rows = evenRows(layout, CLOSEST_TRIED, ROW_LIMITS.height[0]).map((r) =>
+      toRow(r, usualHealth(layout.site.id, r.id)),
+    );
+    kwh = yearlyPower({ ...layout, rows }).total;
+    if (solarOnly.size > 20) solarOnly.clear();
+    solarOnly.set(key, kwh);
+  }
+  return kwh;
 }
 
 const YEAR = 2026;
@@ -66,34 +101,52 @@ export function resultsOf(layout: SiteLayout): Results {
   const under = crops.filter((c) => c.zone.underPanels);
   const sum = (value: (c: CropResult) => number) => under.reduce((s, c) => s + value(c) * c.area, 0);
   const without = sum((c) => c.openHarvest);
+  const harvestShare = without > 0 ? sum((c) => c.harvest) / without : null;
+  const most = mostPower(layout);
+  const cropPart = harvestShare ?? 0;
+  const powerPart = most > 0 ? power.total / most : 0;
   const results: Results = {
     kw: layout.rows.reduce((s, r) => s + r.ratedKw, 0),
     panels: layout.rows.reduce((s, r) => s + r.moduleCount, 0),
     kwh: power.total,
     months: power.months,
     crops,
-    harvestShare: without > 0 ? sum((c) => c.harvest) / without : null,
+    harvestShare,
     light: sum((c) => c.season.light) / (sum(() => 1) || 1),
     dark: under.filter((c) => c.concern === 'dark').length,
+    land: { crops: cropPart, power: powerPart, total: cropPart + powerPart },
   };
   known.set(layout, results);
   return results;
 }
 
-/** Example numbers to start from. Real prices differ a lot between places and years. */
+/**
+ * Example numbers to start from, in Bangladeshi taka. The power price follows the 2026 contracts
+ * for large solar plants there. Potatoes and strawberries follow published figures, rice the
+ * government's buying price for paddy in 2026, ginger the Tetulia study, and the yields and costs of
+ * onions, tomatoes and eggplant local farm studies. The rest are rough guesses. Real prices differ a
+ * lot between places and years.
+ */
 export const EXAMPLE_PRICES: Prices = {
-  currency: '€',
-  power: 0.08,
-  build: 1100,
-  buildHigher: 80,
-  care: 18,
+  currency: 'BDT',
+  power: 9.12,
+  build: 155_000,
+  buildHigher: 11_000,
+  care: 2500,
   crops: {
-    lettuce: { price: 1.1, yield: 3.5, cost: 1.6 },
-    strawberry: { price: 2.4, yield: 4, cost: 5.5 },
-    broccoli: { price: 1, yield: 1.6, cost: 0.9 },
-    potato: { price: 0.3, yield: 4.5, cost: 0.8 },
-    spinach: { price: 1.3, yield: 2, cost: 1.2 },
-    bean: { price: 1.6, yield: 2.2, cost: 1.9 },
+    lettuce: { price: 80, yield: 2, cost: 40 },
+    strawberry: { price: 280, yield: 0.9, cost: 73 },
+    broccoli: { price: 40, yield: 1.6, cost: 25 },
+    potato: { price: 16, yield: 3, cost: 45 },
+    spinach: { price: 25, yield: 1.5, cost: 15 },
+    bean: { price: 50, yield: 1.5, cost: 30 },
+    rice: { price: 36, yield: 0.6, cost: 16 },
+    tomato: { price: 20, yield: 4.2, cost: 35 },
+    eggplant: { price: 30, yield: 4, cost: 35 },
+    onion: { price: 50, yield: 1.6, cost: 38 },
+    garlic: { price: 100, yield: 0.8, cost: 35 },
+    ginger: { price: 120, yield: 1.3, cost: 60 },
+    turmeric: { price: 40, yield: 2, cost: 35 },
   },
 };
 
@@ -154,17 +207,29 @@ export function moneyOf(layout: SiteLayout, prices: Prices): Money {
 }
 
 const whole = new Intl.NumberFormat('en', { maximumFractionDigits: 0 });
+/** Taka are counted in lakh and crore: 1,00,000 and 1,00,00,000. */
+const lakh = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 });
+const TAKA = /^(bdt|tk\.?|taka|৳)$/i;
+export const isTaka = (currency: string): boolean => TAKA.test(currency.trim());
 
 /** Money rounded to about three figures, so it does not look more exact than it is. */
 export function formatMoney(value: number, currency: string): string {
   const step = 10 ** Math.max(0, Math.floor(Math.log10(Math.abs(value) || 1)) - 2);
-  const text = whole.format(Math.abs(Math.round(value / step) * step));
+  const text = (isTaka(currency) ? lakh : whole).format(Math.abs(Math.round(value / step) * step));
   const gap = currency.length > 1 ? ' ' : '';
   return `${value < 0 ? '−' : ''}${currency}${gap}${text}`;
 }
 
 export const formatMwh = (kwh: number): string =>
   `${kwh >= 1e5 ? whole.format(kwh / 1000) : (kwh / 1000).toFixed(1)} MWh`;
+
+/** A land score with two decimals. */
+export const formatLand = ({ total }: LandScore): string => total.toFixed(2);
+
+export const landMeaning = ({ total }: LandScore): string =>
+  total >= 1.005
+    ? `One hectare here gives as much as ${total.toFixed(2)} hectares split between a farm and a solar park.`
+    : 'This land would give more with only crops or only panels on it.';
 
 export const formatShare = (share: number | null): string =>
   share === null ? 'No harvest' : `${Math.round(share * 100)}%`;

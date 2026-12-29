@@ -1,15 +1,15 @@
-import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { adviceFor } from '../data/growthAdvice';
 import { formatDay } from '../data/growthModel';
 import { WEATHER_SOURCE } from '../data/realWeather';
-import { formatMoney, formatMwh, formatShare, moneyOf, resultsOf } from '../data/results';
-import { DEMO_ID } from '../data/siteApi';
+import { formatLand, formatMoney, formatMwh, formatShare, landMeaning, moneyOf, resultsOf } from '../data/results';
+import { isSample } from '../data/siteApi';
 import { areaOf } from '../geo/shapes';
 import { usePlatformStore } from '../store/usePlatformStore';
 import type { PanelRow, SiteLayout } from '../types/platform';
 import { FieldPlan } from './FieldPlan';
 import { mainButton } from './Readings';
+import { usePage } from './usePage';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -25,7 +25,7 @@ function MonthChart({ months }: { months: number[] }) {
         const r = Math.min(4, h);
         return (
           <g key={MONTHS[i]}>
-            <path d={`M${x} 130V${y + r}q0 ${-r} ${r} ${-r}h${32 - r * 2}q${r} 0 ${r} ${r}V130z`} fill="#3b6fd1" />
+            <path d={`M${x} 130V${y + r}q0 ${-r} ${r} ${-r}h${32 - r * 2}q${r} 0 ${r} ${r}V130z`} fill="var(--color-chart)" />
             <text x={x + 16} y={y - 5} textAnchor="middle" fontSize="12" fill="var(--color-ink)">
               {kwh >= 10_000 ? Math.round(kwh / 1000) : (kwh / 1000).toFixed(1)}
             </text>
@@ -77,40 +77,21 @@ export function Report({ onClose }: { onClose: () => void }) {
   const results = resultsOf(layout);
   const money = prices && moneyOf(layout, prices);
   const warnings = warningsOf(layout);
-  const closer = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    const before = document.activeElement as HTMLElement | null;
-    const app = document.getElementById('root')!;
-    // Nothing behind the page can be reached while it is open.
-    app.inert = true;
-    closer.current?.focus();
-    const title = document.title;
-    // Browsers suggest the title as the name of the PDF.
-    document.title = `${site.name} report`;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => {
-      app.inert = false;
-      document.title = title;
-      window.removeEventListener('keydown', onKey);
-      before?.focus();
-    };
-  }, [onClose, site.name]);
+  // Browsers suggest the title as the name of the PDF.
+  const closer = usePage(`${site.name} report`, onClose);
 
   const figures: [string, string][] = [
     ['Power in a year', formatMwh(results.kwh)],
     ['Most power at once', `${Math.round(results.kw).toLocaleString('en')} kW`],
     ['Harvest, next to no panels', formatShare(results.harvestShare)],
+    ['Land score', formatLand(results.land)],
     ['Field size', `${(areaOf(site.outline) / 10_000).toFixed(1)} hectares`],
   ];
 
   return createPortal(
     <div role="dialog" aria-modal="true" aria-labelledby="report-title" className="report fixed inset-0 z-50 overflow-y-auto bg-mist text-ink">
       <div className="report-buttons sticky top-0 z-10 flex justify-end gap-2 bg-mist/95 px-4 py-2.5">
-        <button ref={closer} type="button" onClick={onClose} className="rounded px-3 py-2 font-medium hover:bg-white">
+        <button ref={closer} type="button" onClick={onClose} className="rounded px-3 py-2 font-medium hover:bg-line">
           Close report
         </button>
         <button type="button" onClick={() => window.print()} className={mainButton}>
@@ -119,25 +100,29 @@ export function Report({ onClose }: { onClose: () => void }) {
       </div>
       <article className="report-page mx-auto mb-8 max-w-[50rem] space-y-5 bg-white p-6 text-[15px] shadow-panel sm:p-10">
         <header>
-          <h1 id="report-title" className="font-condensed text-4xl leading-tight font-semibold">{site.name}</h1>
+          <h1 id="report-title" className="text-3xl leading-tight font-semibold">{site.name}</h1>
           <p className="text-slate">
             {site.origin.lat.toFixed(4)}, {site.origin.lng.toFixed(4)}. Made on{' '}
             {new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}.
-            {site.id === DEMO_ID && ' Sample data, not a real farm.'}
+            {isSample(site.id) && ' Sample data, not a real farm.'}
           </p>
         </header>
         <FieldPlan layout={layout} numbers className="max-h-80 w-full" />
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4">
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-5">
           {figures.map(([label, value]) => (
             <div key={label}>
               <dt className="text-sm text-slate">{label}</dt>
-              <dd className="font-condensed text-2xl font-semibold tabular-nums">{value}</dd>
+              <dd className="font-mono text-xl font-medium">{value}</dd>
             </div>
           ))}
         </dl>
+        <p className="text-slate">
+          The land score adds up the harvest ({formatShare(results.land.crops)} of a field with only crops) and the
+          power ({formatShare(results.land.power)} of a field full of panels). {landMeaning(results.land)}
+        </p>
 
         <section>
-          <h2 className="font-condensed text-xl font-semibold">What needs attention</h2>
+          <h2 className="text-lg font-semibold">What needs attention</h2>
           {warnings.length ? (
             <ul className="mt-1 list-disc space-y-1 pl-5">
               {warnings.map((w) => <li key={w}>{w}</li>)}
@@ -148,12 +133,12 @@ export function Report({ onClose }: { onClose: () => void }) {
         </section>
 
         <section className="report-block">
-          <h2 className="font-condensed text-xl font-semibold">Power each month, in MWh</h2>
+          <h2 className="text-lg font-semibold">Power each month, in MWh</h2>
           <MonthChart months={results.months} />
         </section>
 
         <section className="report-block overflow-x-auto">
-          <h2 className="font-condensed text-xl font-semibold">Crops</h2>
+          <h2 className="text-lg font-semibold">Crops</h2>
           <table className="mt-1 w-full">
             <thead className="text-left text-sm text-slate">
               <tr>
@@ -183,7 +168,7 @@ export function Report({ onClose }: { onClose: () => void }) {
         </section>
 
         <section className="report-block">
-          <h2 className="font-condensed text-xl font-semibold">Panel rows</h2>
+          <h2 className="text-lg font-semibold">Panel rows</h2>
           {layout.rows.length ? (
             <ul className="mt-1 space-y-1">
               {rowGroups(layout.rows).map(({ names, row, count }) => (
@@ -206,7 +191,7 @@ export function Report({ onClose }: { onClose: () => void }) {
 
         {money && (
           <section className="report-block">
-            <h2 className="font-condensed text-xl font-semibold">Money, with your prices</h2>
+            <h2 className="text-lg font-semibold">Money, with your prices</h2>
             <p className="mt-1">
               About {formatMoney(money.yearly, prices.currency)} is left over in a year, compared with{' '}
               {formatMoney(money.yearlyWithout, prices.currency)} without panels. Building costs about{' '}

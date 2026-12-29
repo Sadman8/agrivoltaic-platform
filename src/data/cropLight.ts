@@ -42,6 +42,8 @@ interface SunDay {
   direct: Float32Array;
   /** Sum over the day. */
   diffuse: number;
+  /** All light on open ground over the day, in mol/m2. */
+  open: number;
 }
 
 function forgetOldest<V>(map: Map<string, V>, most: number): void {
@@ -74,7 +76,8 @@ function sunDay(day: number, origin: LngLat, climate?: Climate): SunDay {
     if (sun.altitudeDeg < LOW_SUN_DEG) diffuse += light.direct;
     else direct[s] = light.direct;
   }
-  const value = { direct, diffuse };
+  const open = (direct.reduce((a, b) => a + b, 0) + diffuse) * TO_MOL;
+  const value = { direct, diffuse, open };
   days.set(day, value);
   return value;
 }
@@ -187,6 +190,10 @@ export function openSpot({ origin, climate }: Pick<Spot, 'origin' | 'climate'>):
   }
   return spot;
 }
+
+/** Plant light over one whole day on the same ground without panels, in mol/m2. */
+export const openLightOn = (day: number, spot: Spot): number =>
+  sunDay(day, spot.origin, spot.climate).open;
 
 /** Plant light over one whole day, in mol/m2. Days are counted from 1 January 1970. */
 export function lightOn(day: number, spot: Spot): number {

@@ -115,7 +115,20 @@ export interface PanelRow {
 }
 
 /** Every kind of crop with its own 3D plant. */
-export type CropKind = 'lettuce' | 'strawberry' | 'broccoli' | 'potato' | 'spinach' | 'bean';
+export type CropKind =
+  | 'lettuce'
+  | 'strawberry'
+  | 'broccoli'
+  | 'potato'
+  | 'spinach'
+  | 'bean'
+  | 'rice'
+  | 'tomato'
+  | 'eggplant'
+  | 'onion'
+  | 'garlic'
+  | 'ginger'
+  | 'turmeric';
 
 export interface CropZone {
   id: string;

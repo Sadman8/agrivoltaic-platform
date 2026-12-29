@@ -1,10 +1,9 @@
+import { ChevronDown, Plus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { DEMO_ID } from '../data/siteApi';
+import { SAMPLES } from '../data/siteApi';
 import { usePlatformStore } from '../store/usePlatformStore';
 import type { FieldSpec } from '../types/platform';
 import { FieldDialog } from './FieldDialog';
-
-const DEMO_NAME = 'Vega demo field';
 
 /** The field's name doubles as the menu for switching, adding and editing fields. */
 export function FieldMenu() {
@@ -36,23 +35,24 @@ export function FieldMenu() {
     setOpen(false);
     if (id !== layout.site.id) openField(id);
   };
-  const entries = [{ id: DEMO_ID, name: DEMO_NAME, spec: null }, ...fields.map((f) => ({ id: f.id, name: f.name, spec: f }))];
+  const entries = [
+    ...SAMPLES.map(({ id, name, place }) => ({ id, name, place, spec: null })),
+    ...fields.map((f) => ({ id: f.id, name: f.name, place: '', spec: f })),
+  ];
 
   return (
     <div ref={box} className="relative min-w-0">
-      <h1 className="font-condensed text-xl font-semibold">
+      <h1 className="text-[0.9375rem] font-medium">
         <button
           ref={button}
           type="button"
           aria-expanded={open}
           aria-controls="field-menu"
           onClick={() => setOpen(!open)}
-          className="-mx-2 flex max-w-[55vw] items-center gap-2 rounded px-2 py-1 hover:bg-mist"
+          className="flex max-w-full items-center gap-2 rounded-md border border-edge bg-well px-2.5 py-1 hover:border-accent"
         >
           <span className="truncate">{layout.site.name}</span>
-          <svg viewBox="0 0 12 12" className={`size-3 shrink-0 ${open ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-            <path d="M2 4l4 4 4-4" />
-          </svg>
+          <ChevronDown className={`size-4 shrink-0 text-slate ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
           <span className="sr-only">, change field</span>
         </button>
       </h1>
@@ -60,20 +60,21 @@ export function FieldMenu() {
       {open && (
         <div
           id="field-menu"
-          className="absolute top-full left-0 z-30 mt-1 w-80 max-w-[calc(100vw-2rem)] rounded-md bg-paper shadow-panel"
+          className="absolute top-full left-0 z-30 mt-1 w-80 max-w-[calc(100vw-4rem)] rounded-md border border-edge bg-paper shadow-panel"
         >
           <ul className="max-h-[50vh] overflow-y-auto p-1.5">
-            {entries.map(({ id, name, spec }) => (
+            {entries.map(({ id, name, place, spec }) => (
               <li key={id} className="flex items-stretch gap-1">
                 <button
                   type="button"
                   aria-current={id === layout.site.id}
                   onClick={() => show(id)}
                   className={`min-w-0 flex-1 truncate rounded px-2.5 py-2 text-left ${
-                    id === layout.site.id ? 'bg-ink font-medium text-white' : 'hover:bg-mist'
+                    id === layout.site.id ? 'bg-accent/15 font-medium text-accent' : 'hover:bg-mist'
                   }`}
                 >
                   {name}
+                  {place && <span className="font-normal text-slate">, {place}</span>}
                 </button>
                 {spec && (
                   <button
@@ -102,8 +103,9 @@ export function FieldMenu() {
                 setOpen(false);
                 setEditing('new');
               }}
-              className="w-full rounded px-2.5 py-2 text-left font-medium text-leaf hover:bg-mist"
+              className="flex w-full items-center gap-2 rounded px-2.5 py-2 text-left font-medium text-accent hover:bg-mist"
             >
+              <Plus className="size-4" aria-hidden="true" />
               Add a field
             </button>
           </div>

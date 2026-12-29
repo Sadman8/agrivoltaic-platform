@@ -4,6 +4,7 @@ import type {
   CropZone,
   Design,
   FieldSpec,
+  LngLat,
   PanelRow,
   SensorNode,
   SiteLayout,
@@ -226,6 +227,22 @@ const sensors: SensorNode[] = [
 
 export const DEMO_ID = 'demo';
 
+/**
+ * A made-up field in the part of Bangladesh where these six crops were tried under solar panels in
+ * 2024 and 2025 (doi.org/10.1002/pei3.70154). The panels here are larger than in that trial.
+ */
+const tetulia: FieldSpec = {
+  id: 'tetulia',
+  name: 'Tetulia sample field',
+  lat: 26.5005,
+  lng: 88.412,
+  timeZone: 'Asia/Dhaka',
+  rowsPerSide: 9,
+  rowSpacing: 12,
+  panelHeight: 3.5,
+  crops: ['tomato', 'eggplant', 'onion', 'garlic', 'ginger', 'turmeric'],
+};
+
 const boundary = { minX: -84, maxX: 82, minZ: -55, maxZ: 55 };
 
 const demo: SiteLayout = {
@@ -246,6 +263,14 @@ const demo: SiteLayout = {
   sensors,
 };
 
+/** The fields that come with the app. */
+export const SAMPLES: { id: string; name: string; place: string; origin: LngLat }[] = [
+  { id: DEMO_ID, name: demo.site.name, place: 'Spain', origin: demo.site.origin },
+  { id: tetulia.id, name: tetulia.name, place: 'Bangladesh', origin: { lat: tetulia.lat, lng: tetulia.lng } },
+];
+
+export const isSample = (id: string): boolean => SAMPLES.some((s) => s.id === id);
+
 /**
  * The layout for one field. To show a real farm with its own shape, return the same
  * `SiteLayout` form from your own source here.
@@ -253,12 +278,12 @@ const demo: SiteLayout = {
 export function layoutFor(
   id: string,
   fields: FieldSpec[],
-  demoDesign: Design = {},
+  /** What was changed in the sample fields. */
+  sampleDesigns: Record<string, Design> = {},
   climate?: Climate,
 ): SiteLayout {
   const spec = fields.find((f) => f.id === id);
-  return spec ? buildField(spec, climate) : withDesign(demo, demoDesign, climate);
+  if (spec) return buildField(spec, climate);
+  if (id === tetulia.id) return buildField({ ...tetulia, ...sampleDesigns[id] }, climate);
+  return withDesign(demo, sampleDesigns[DEMO_ID] ?? {}, climate);
 }
-
-/** Where the demo field is, for its weather. */
-export const DEMO_ORIGIN = demo.site.origin;

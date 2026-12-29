@@ -16,7 +16,7 @@ export function Scene3DView() {
     let cancelled = false;
 
     const start = async () => {
-      const assets = await loadAssets();
+      const assets = await loadAssets(store.getState().layout.zones.map((z) => z.plant));
       if (cancelled) return;
       scene = new SceneManager(
         host.current!,

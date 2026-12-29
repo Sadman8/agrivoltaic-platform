@@ -1,3 +1,4 @@
+import { ChevronDown, Layers } from 'lucide-react';
 import { useState } from 'react';
 import {
   LIGHT_SCALE,
@@ -51,36 +52,25 @@ export function LayerControlPanel() {
         : null;
 
   return (
-    <section className="absolute top-3 left-3 max-h-[calc(100%-5rem)] w-52 overflow-y-auto rounded-md bg-paper/95 shadow-panel">
+    <section className="absolute top-3 left-3 max-h-[calc(100%-5rem)] w-52 overflow-y-auto rounded-md border border-edge bg-paper/95 shadow-panel">
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
         className="flex w-full items-center justify-between rounded-md px-3 py-2 font-medium"
       >
-        Layers
-        <svg
-          viewBox="0 0 12 12"
-          className={`size-3 ${open ? 'rotate-180' : ''}`}
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          aria-hidden="true"
-        >
-          <path d="M2 4l4 4 4-4" />
-        </svg>
+        <span className="flex items-center gap-2">
+          <Layers className="size-4 text-accent" strokeWidth={1.75} aria-hidden="true" />
+          Layers
+        </span>
+        <ChevronDown className={`size-4 text-slate ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
       </button>
       {open && (
         <div className="px-3 pb-3">
           {rows.map(({ key, label }) => (
-            <label key={key} className="flex cursor-pointer items-center gap-2.5 py-1">
-              <input
-                type="checkbox"
-                checked={layers[key]}
-                onChange={() => toggleLayer(key)}
-                className="size-4 accent-leaf"
-              />
+            <label key={key} className="flex cursor-pointer items-center justify-between gap-2.5 py-1">
               {label}
+              <input type="checkbox" checked={layers[key]} onChange={() => toggleLayer(key)} className="switch" />
             </label>
           ))}
 
@@ -100,7 +90,7 @@ export function LayerControlPanel() {
                     name="crop-tint"
                     checked={cropTint === tint}
                     onChange={() => setCropTint(tint)}
-                    className="size-4 accent-leaf"
+                    className="size-4 accent-accent"
                   />
                   {label}
                 </label>

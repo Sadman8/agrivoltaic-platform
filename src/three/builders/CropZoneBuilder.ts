@@ -19,6 +19,11 @@ const BED_SPACING = 1.4;
 /** Height of the raised beds above the paths between them. */
 const BED_HEIGHT = 0.17;
 const PATH_HEIGHT = 0.03;
+/** Rice stands in this much water, on ground this high. */
+const PADDY_GROUND = 0.05;
+const PADDY_WATER = 0.085;
+/** Farmers drain the field at this age, so the grain can dry. */
+const PADDY_DRAINED = 0.86;
 /** One copy of the soil picture covers this many metres. */
 const SOIL_TILE = 1.7;
 
@@ -30,6 +35,8 @@ interface Planting {
   size: number;
   /** Distances at which the plant switches to a simpler version. */
   detail: [number, number, number];
+  /** Grows on flat ground under a little water instead of on raised beds. */
+  paddy?: boolean;
 }
 
 const PLANTING: Record<CropKind, Planting> = {
@@ -39,6 +46,13 @@ const PLANTING: Record<CropKind, Planting> = {
   broccoli: { lines: [-0.31, 0.31], spacing: 0.58, size: 0.98, detail: [6, 20, 55] },
   potato: { lines: [0], spacing: 0.42, size: 1.15, detail: [6, 13, 50] },
   bean: { lines: [-0.24, 0.24], spacing: 0.46, size: 1.05, detail: [6, 13, 55] },
+  rice: { lines: [-0.53, -0.18, 0.18, 0.53], spacing: 0.33, size: 1, detail: [4.5, 11, 32], paddy: true },
+  tomato: { lines: [0], spacing: 0.55, size: 1.1, detail: [6, 14, 50] },
+  eggplant: { lines: [0], spacing: 0.62, size: 1.15, detail: [6, 14, 50] },
+  onion: { lines: [-0.32, 0, 0.32], spacing: 0.24, size: 0.95, detail: [4.5, 13, 34] },
+  garlic: { lines: [-0.32, 0, 0.32], spacing: 0.24, size: 0.95, detail: [4.5, 13, 34] },
+  ginger: { lines: [-0.27, 0.27], spacing: 0.4, size: 1, detail: [5.5, 14, 45] },
+  turmeric: { lines: [-0.27, 0.27], spacing: 0.46, size: 1, detail: [5.5, 16, 48] },
 };
 
 /**
@@ -67,7 +81,8 @@ const PROFILE: [x: number, height: number, shade: number][] = [
 ];
 
 /** Long raised beds, a little uneven, with a damp dark stripe under every drip line. */
-function buildBeds(strip: GroundRect, lines: number[], beds: number): THREE.BufferGeometry {
+function buildBeds(strip: GroundRect, { lines, paddy }: Planting, beds: number): THREE.BufferGeometry {
+  const top = paddy ? PADDY_GROUND : BED_HEIGHT;
   const { minX, maxX, minZ, maxZ } = strip;
   const pitch = (maxX - minX) / beds;
   const depth = maxZ - minZ;
@@ -91,9 +106,9 @@ function buildBeds(strip: GroundRect, lines: number[], beds: number): THREE.Buff
     for (const [ax, h, s] of across) {
       const x = minX + ax;
       const inBed = (ax / pitch) % 1;
-      const damp = lines.some((l) => Math.abs((inBed - 0.5) * pitch - l) < 0.16) ? 0.8 : 1;
+      const damp = !paddy && lines.some((l) => Math.abs((inBed - 0.5) * pitch - l) < 0.16) ? 0.8 : 1;
       const bump = (rnd() - 0.5) * 0.028;
-      position.set([x + bump, PATH_HEIGHT + (BED_HEIGHT - PATH_HEIGHT) * h * end + bump * 0.7, z], n * 3);
+      position.set([x + bump, PATH_HEIGHT + (top - PATH_HEIGHT) * h * end + bump * 0.7, z], n * 3);
       uv.set([x / SOIL_TILE, -z / SOIL_TILE], n * 2);
       const v = s * damp * (0.94 + rnd() * 0.12);
       color.set([v, v, v], n * 3);
@@ -124,6 +139,8 @@ interface ZoneMeshes {
   plants: LodField;
   /** Bamboo canes for beans; they stand at full height from planting day. */
   canes: LodField | null;
+  /** The water that rice stands in. */
+  water: THREE.Group | null;
   /** Every plant at full size. */
   fullSize: Float32Array;
   /** How far each plant runs ahead of its neighbours or behind them, from -1 to 1. */
@@ -150,6 +167,14 @@ export class CropZoneBuilder {
     toneMapped: false,
   });
 
+  private readonly waterMaterial = new THREE.MeshStandardMaterial({
+    color: '#5f6f63',
+    roughness: 0.12,
+    metalness: 0,
+    transparent: true,
+    opacity: 0.78,
+  });
+
   constructor(
     private layout: SiteLayout,
     private readonly assets: SceneAssets,
@@ -166,7 +191,7 @@ export class CropZoneBuilder {
     for (const strip of zone.strips) {
       const { minX, maxX, minZ, maxZ } = strip;
       const ground = new THREE.Mesh(
-        buildBeds(strip, PLANTING[zone.plant].lines, bedsIn(strip)),
+        buildBeds(strip, PLANTING[zone.plant], bedsIn(strip)),
         soil,
       );
       ground.receiveShadow = true;
@@ -186,7 +211,8 @@ export class CropZoneBuilder {
   }
 
   private addPlants(zone: CropZone): void {
-    const { lines, spacing, size, detail } = PLANTING[zone.plant];
+    const { lines, spacing, size, detail, paddy } = PLANTING[zone.plant];
+    const foot = (paddy ? PADDY_GROUND : BED_HEIGHT) - 0.012;
     const rnd = seededRandom(zone.id.charCodeAt(1) * 97);
     const matrices: THREE.Matrix4[] = [];
     const colors: THREE.Color[] = [];
@@ -206,7 +232,7 @@ export class CropZoneBuilder {
           const warm = (rnd() - 0.5) * 0.12;
           matrices.push(
             new THREE.Matrix4().compose(
-              new THREE.Vector3(x, BED_HEIGHT - 0.012, z),
+              new THREE.Vector3(x, foot, z),
               turn.setFromEuler(lean),
               new THREE.Vector3(s, s * (0.9 + rnd() * 0.2), s),
             ),
@@ -254,6 +280,7 @@ export class CropZoneBuilder {
       zone,
       plants,
       canes,
+      water: paddy ? this.addWater(zone) : null,
       fullSize: plants.snapshot(),
       vigour: Float32Array.from(vigour),
       blocked: new Uint8Array(matrices.length),
@@ -273,6 +300,7 @@ export class CropZoneBuilder {
       entry.grown = key;
       changed = true;
       if (entry.canes) entry.canes.group.visible = standing;
+      if (entry.water) entry.water.visible = standing && age < PADDY_DRAINED;
 
       const { plants, fullSize, vigour, blocked } = entry;
       const bean = entry.zone.plant === 'bean';
@@ -294,8 +322,25 @@ export class CropZoneBuilder {
     return changed;
   }
 
+  /** Still water between the rice plants. */
+  private addWater(zone: CropZone): THREE.Group {
+    const water = new THREE.Group();
+    for (const { minX, maxX, minZ, maxZ } of zone.strips) {
+      const sheet = new THREE.Mesh(
+        new THREE.PlaneGeometry(maxX - minX - 0.3, maxZ - minZ - 0.8).rotateX(-Math.PI / 2),
+        this.waterMaterial,
+      );
+      sheet.position.set((minX + maxX) / 2, PADDY_WATER, (minZ + maxZ) / 2);
+      sheet.receiveShadow = true;
+      water.add(sheet);
+    }
+    this.group.add(water);
+    return water;
+  }
+
   /** Black drip lines along the beds, fed by a header pipe at the road end. */
   private addWatering(zone: CropZone): void {
+    if (PLANTING[zone.plant].paddy) return;
     const drip = this.assets.models.get('drip')!;
     const pipe = this.assets.models.get('header')!;
     const tubes: THREE.Matrix4[] = [];

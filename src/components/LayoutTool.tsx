@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { bestOf, tryLayouts, type Trial } from '../data/layoutFinder';
-import { formatMwh, formatShare, resultsOf } from '../data/results';
+import { formatLand, formatMwh, formatShare, landMeaning, resultsOf } from '../data/results';
 import { hasOwnRows, usePlatformStore } from '../store/usePlatformStore';
-import { mainButton, quietButton, Readings, Slider } from './Readings';
+import { inputBox, mainButton, quietButton, Readings, Slider } from './Readings';
 
 const W = 340;
 const H = 190;
@@ -67,7 +67,7 @@ function Tradeoff(props: {
                 key={`${t.spacing}-${t.height}`}
                 {...at(t)}
                 r="4"
-                fill={fit ? '#3b6fd1' : '#b9c3bb'}
+                fill={fit ? 'var(--color-chart)' : 'var(--color-chart-other)'}
                 stroke="var(--color-paper)"
                 className="cursor-pointer"
                 onPointerEnter={() => setOver(t)}
@@ -77,7 +77,7 @@ function Tradeoff(props: {
             )),
         )}
         <circle {...at(now)} r="6.5" fill="none" stroke="var(--color-ink)" strokeWidth="2" pointerEvents="none" />
-        <circle {...at(chosen)} r="7" fill="var(--color-sun)" stroke="var(--color-ink)" strokeWidth="2" pointerEvents="none" />
+        <circle {...at(chosen)} r="7" fill="var(--color-chart-pick)" stroke="var(--color-ink)" strokeWidth="2" pointerEvents="none" />
       </svg>
       <figcaption className="text-sm text-slate">
         <span className="tabular-nums">
@@ -86,10 +86,10 @@ function Tradeoff(props: {
         </span>
         <span className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5">
           {[
-            ['bg-sun border-2 border-ink', 'Suggested'],
+            ['bg-chart-pick border-2 border-ink', 'Suggested'],
             ['border-2 border-ink', 'Your field now'],
-            ['bg-[#3b6fd1]', 'Fits your wishes'],
-            ['bg-[#b9c3bb]', 'Does not fit'],
+            ['bg-chart', 'Fits your wishes'],
+            ['bg-chart-other', 'Does not fit'],
           ].map(([look, name]) => (
             <span key={name} className="flex items-center gap-1.5">
               <span className={`size-2.5 rounded-full ${look}`} />
@@ -144,16 +144,20 @@ export function LayoutTool() {
   const now = resultsOf(layout);
   const { list, tooDark } = useMemo(() => {
     const tall = (trials ?? []).filter((t) => t.height >= lowest);
-    const light = tall.filter((t) => t.dark === 0);
-    return { list: bright && light.length ? light : tall, tooDark: bright && !light.length };
+    // Where no layout suits every crop, the ones that suit the most crops are next best.
+    const fewest = Math.min(...tall.map((t) => t.dark));
+    return {
+      list: bright ? tall.filter((t) => t.dark === fewest) : tall,
+      tooDark: bright && tall.length > 0 && fewest > 0,
+    };
   }, [trials, lowest, bright]);
 
   if (!trials) {
     return (
       <div role="status">
         <p>Trying different heights and distances</p>
-        <div className="mt-2 h-2 overflow-hidden rounded-full bg-line">
-          <div className="h-full bg-cell" style={{ width: `${done * 100}%` }} />
+        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-edge">
+          <div className="h-full bg-accent" style={{ width: `${done * 100}%` }} />
         </div>
       </div>
     );
@@ -164,7 +168,7 @@ export function LayoutTool() {
 
   return (
     <>
-      <p className="text-lg leading-snug font-medium">
+      <p className="text-base leading-snug font-medium">
         Rows {chosen.spacing} m apart and {chosen.height} m high
       </p>
       <Readings
@@ -172,8 +176,10 @@ export function LayoutTool() {
           ['Panel rows', `${chosen.rows.length} (now ${layout.rows.length})`],
           ['Power in a year', `${formatMwh(chosen.kwh)} (now ${formatMwh(now.kwh)})`],
           ['Harvest, next to no panels', `${formatShare(chosen.harvest)} (now ${formatShare(now.harvestShare)})`],
+          ['Land score', `${formatLand(chosen.land)} (now ${formatLand(now.land)})`],
         ]}
       />
+      <p className="text-sm text-slate">{landMeaning(chosen.land)}</p>
       {chosen.dark > 0 && (
         <p className="font-medium text-alert">
           {chosen.dark === 1 ? 'One crop gets' : `${chosen.dark} crops get`} too little light in this layout.
@@ -212,7 +218,7 @@ export function LayoutTool() {
               setLowest(Number(e.target.value));
               setPicked(null);
             }}
-            className="rounded border border-line bg-white px-2 py-1.5"
+            className={`px-2 py-1.5 ${inputBox}`}
           >
             {[2.5, 3, 3.5, 4, 4.5, 5].map((h) => (
               <option key={h} value={h}>{h} m</option>
@@ -227,14 +233,14 @@ export function LayoutTool() {
               setBright(!bright);
               setPicked(null);
             }}
-            className="mt-1 size-4 accent-leaf"
+            className="switch mt-0.5"
           />
           Only layouts where every crop gets enough light
         </label>
         {tooDark && (
           <p className="text-alert">
-            No layout here gives every crop enough light, so this looks at all of them. Another crop or
-            planting day may help.
+            No layout here gives every crop enough light, so this looks at the ones that suit the most crops.
+            Another crop or planting day may help.
           </p>
         )}
       </div>

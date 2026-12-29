@@ -12,6 +12,8 @@ import type {
 import { CROP_KINDS, CROPS } from './crops';
 import { LIMITS } from './limits';
 import { ROW_LIMITS } from './panels';
+import { EXAMPLE_PRICES, isTaka } from './results';
+import { DEMO_ID, SAMPLES } from './siteApi';
 
 /** Everything is kept in this browser only. */
 const FIELDS_KEY = 'agrivoltaic.fields';
@@ -141,13 +143,19 @@ export function writeOpenField(id: string): void {
   }
 }
 
-/** What was changed in the demo field. */
-export function readDemoDesign(): Design {
-  const saved = read(DEMO_KEY);
-  return isDesign(saved) ? saved : {};
+const sampleKey = (id: string) => (id === DEMO_ID ? DEMO_KEY : `agrivoltaic.sample.${id}`);
+
+/** What was changed in the sample fields. */
+export function readSampleDesigns(): Record<string, Design> {
+  const designs: Record<string, Design> = {};
+  for (const { id } of SAMPLES) {
+    const saved = read(sampleKey(id));
+    if (isDesign(saved)) designs[id] = saved;
+  }
+  return designs;
 }
 
-export const writeDemoDesign = (design: Design): boolean => write(DEMO_KEY, design);
+export const writeSampleDesign = (id: string, design: Design): boolean => write(sampleKey(id), design);
 
 function records<T>(key: string, check: (v: unknown) => T | null): Record<string, T> {
   const saved = read(key);
@@ -178,18 +186,27 @@ export const writeDesigns = (designs: Record<string, SavedDesign[]>): boolean =>
 
 const money = (v: unknown): v is number => within([0, 1e9], v);
 
-function isPrices(v: unknown): v is Prices {
-  if (!isObject(v) || !isObject(v.crops)) return false;
-  const crops = v.crops as Partial<Record<CropKind, CropPrices>>;
-  return (
-    typeof v.currency === 'string' &&
-    v.currency.length <= 5 &&
-    [v.power, v.build, v.buildHigher, v.care].every(money) &&
-    CROP_KINDS.every((k) => {
-      const c = crops[k];
-      return isObject(c) && money(c.price) && money(c.yield) && money(c.cost);
-    })
-  );
+const isCropPrices = (c: unknown): c is CropPrices =>
+  isObject(c) && money(c.price) && money(c.yield) && money(c.cost);
+
+/** Prices saved before a crop was added get the example for it, turned roughly into their own money. */
+function pricesFrom(v: unknown): Prices | null {
+  if (!isObject(v) || !isObject(v.crops)) return null;
+  const { currency, power, build, buildHigher, care } = v;
+  if (typeof currency !== 'string' || currency.length > 5) return null;
+  if (!money(power) || !money(build) || !money(buildHigher) || !money(care)) return null;
+  const old = v.crops;
+  const rate = isTaka(currency) ? 1 : build / EXAMPLE_PRICES.build;
+  const round = (n: number) => Number((n * rate).toPrecision(2));
+  const crops = Object.fromEntries(
+    CROP_KINDS.map((k): [CropKind, CropPrices] => {
+      const mine = old[k];
+      if (isCropPrices(mine)) return [k, mine];
+      const { price, yield: most, cost } = EXAMPLE_PRICES.crops[k];
+      return [k, rate === 1 ? EXAMPLE_PRICES.crops[k] : { price: round(price), yield: most, cost: round(cost) }];
+    }),
+  ) as Prices['crops'];
+  return { currency, power, build, buildHigher, care, crops };
 }
 
 export const readSettings = (): Record<string, FieldSettings> =>
@@ -197,7 +214,8 @@ export const readSettings = (): Record<string, FieldSettings> =>
     if (!isObject(v)) return null;
     const settings: FieldSettings = {};
     if (v.realWeather === true) settings.realWeather = true;
-    if (isPrices(v.prices)) settings.prices = v.prices;
+    const prices = pricesFrom(v.prices);
+    if (prices) settings.prices = prices;
     return settings;
   });
 

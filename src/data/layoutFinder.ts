@@ -1,7 +1,7 @@
 import type { RowSetup, SiteLayout } from '../types/platform';
 import { withRows } from './design';
 import { evenRows, ROW_LIMITS } from './panels';
-import { resultsOf } from './results';
+import { CLOSEST_TRIED, resultsOf, type LandScore } from './results';
 
 /** Tries many heights and distances between rows, and picks the one that suits a person best. */
 
@@ -14,9 +14,10 @@ export interface Trial {
   harvest: number;
   /** Crops that get too little light. */
   dark: number;
+  land: LandScore;
 }
 
-const SPACINGS = Array.from({ length: 14 }, (_, i) => 5.5 + i * 0.5);
+const SPACINGS = Array.from({ length: 14 }, (_, i) => CLOSEST_TRIED + i * 0.5);
 const HEIGHTS = Array.from({ length: 6 }, (_, i) => ROW_LIMITS.height[0] + i * 0.5);
 /** Tall posts cost more, so a metre of height has to win at least this much. */
 const HEIGHT_COST = 0.01;
@@ -33,8 +34,8 @@ export async function tryLayouts(
     for (const [j, height] of HEIGHTS.entries()) {
       const rows = evenRows(layout, spacing, height);
       if (rows.length) {
-        const { kwh, harvestShare, dark } = resultsOf(withRows(layout, rows));
-        trials.push({ spacing, height, rows, kwh, harvest: harvestShare ?? 0, dark });
+        const { kwh, harvestShare, dark, land } = resultsOf(withRows(layout, rows));
+        trials.push({ spacing, height, rows, kwh, harvest: harvestShare ?? 0, dark, land });
       }
       if (performance.now() - rest < 24) continue;
       onProgress((i * HEIGHTS.length + j + 1) / (SPACINGS.length * HEIGHTS.length));

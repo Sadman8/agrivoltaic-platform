@@ -27,7 +27,7 @@ function spacingForLight(kind: CropKind, planted: number, layout: SiteLayout, zo
   for (let pitch = Math.floor(usual * 2 + 1) / 2; pitch <= LIMITS.rowSpacing[1]; pitch += 0.5) {
     const rows = evenRows(layout, pitch, height).map((r) => toRow(r, 1));
     const season = growSeason(kind, spotOf({ ...layout, rows }, zone), planted);
-    if (season.ready !== null && season.light >= CROPS[kind].dailyLightRange[0]) return pitch;
+    if (season.ready !== null && concernFor(kind, season) !== 'dark') return pitch;
   }
   return null;
 }
@@ -63,7 +63,9 @@ export function adviceFor(zone: CropZone, season: Season, layout: SiteLayout): A
   const problem = {
     never: 'It is too cold or too dark here for this crop to ripen.',
     cold: `Nights drop to about ${Math.round(season.coldestNight)} °C while it grows, which can kill it.`,
-    dark: `Too little light: about ${Math.floor(season.light)} mol/m² a day, and it needs ${dailyLightRange[0]}.${
+    dark: season.light >= dailyLightRange[0]
+      ? `Too much shade for this crop: the panels keep away ${percent(1 - season.light / season.openLight)} of the light. Expect about ${percent(less)} less than in the open field.`
+      : `Too little light: about ${Math.floor(season.light)} mol/m² a day, and it needs ${dailyLightRange[0]}.${
       less > 0.03 ? ` Expect ${percent(less)} less than in the open field.` : ''
     }`,
     hot: `Too hot for this crop. The heat costs about ${percent(season.heatLoss)} of the harvest.`,

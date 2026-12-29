@@ -144,7 +144,7 @@ export default function ShapeMap(props: {
     <div className="relative">
       <div ref={host} className="h-80 w-full rounded" aria-label="Street map. Click the corners of the field." />
       {far && (
-        <p role="status" className="absolute top-2 left-2 rounded bg-ink px-2.5 py-1.5 text-sm text-white">
+        <p role="status" className="absolute top-2 left-2 rounded-md border border-accent bg-paper px-2.5 py-1.5 text-sm">
           Zoom in until you can see the field, then click its corners.
         </p>
       )}

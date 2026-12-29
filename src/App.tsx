@@ -3,12 +3,13 @@ import { DashboardHUD } from './components/DashboardHUD';
 import { FieldMenu } from './components/FieldMenu';
 import { InspectorDrawer } from './components/InspectorDrawer';
 import { LayerControlPanel } from './components/LayerControlPanel';
+import { Logo } from './components/Logo';
 import { ModeToggleBar } from './components/ModeToggleBar';
 import { TimeSlider } from './components/TimeSlider';
-import { ToolBar } from './components/ToolBar';
+import { StepButtons, ToolRail } from './components/ToolBar';
 import { ToolPanel } from './components/ToolPanel';
 import { WalkControls } from './components/WalkControls';
-import { DEMO_ID } from './data/siteApi';
+import { isSample } from './data/siteApi';
 import { TelemetrySocket } from './data/telemetrySocket';
 import { DualModeContainer } from './maps/DualModeContainer';
 import { usePlatformStore } from './store/usePlatformStore';
@@ -41,28 +42,36 @@ export function App() {
 
   return (
     <div className="flex h-dvh flex-col bg-paper text-ink">
-      <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-2.5">
-        <div className="flex min-w-0 items-baseline gap-4">
-          <FieldMenu />
-          <p className="hidden shrink-0 text-sm text-slate sm:block">
-            {siteId === DEMO_ID ? 'Sample data, not a real farm' : 'Simulated readings'}
+      <header className="flex h-13 shrink-0 items-center gap-2 border-b border-line px-3 sm:gap-4">
+        <div className="flex shrink-0 items-center gap-2.5">
+          <Logo className="size-7" />
+          <p className="hidden leading-tight lg:block">
+            <span className="block text-sm font-semibold tracking-[0.16em] uppercase">Agrivoltaic</span>
+            <span className="block text-xs text-slate">Solar and crop planner</span>
           </p>
         </div>
-        <div className="contents md:flex md:flex-wrap md:items-center md:gap-x-4 md:gap-y-2">
-          <ToolBar />
+        <FieldMenu />
+        <p className="hidden shrink-0 rounded-full border border-edge px-2.5 py-0.5 text-xs text-slate md:block">
+          {isSample(siteId) ? 'Sample data, not a real farm' : 'Simulated readings'}
+        </p>
+        <div className="ml-auto flex items-center gap-1.5 sm:gap-3">
+          <StepButtons />
           <ModeToggleBar />
         </div>
       </header>
 
-      <main className="relative min-h-0 flex-1">
-        <DualModeContainer key={revision} />
-        <LayerControlPanel />
-        <WalkControls />
-        <InspectorDrawer />
-        <ToolPanel />
-      </main>
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <ToolRail />
+        <main className="relative min-h-0 flex-1 md:order-first">
+          <DualModeContainer key={revision} />
+          <LayerControlPanel />
+          <WalkControls />
+          <InspectorDrawer />
+          <ToolPanel />
+        </main>
+      </div>
 
-      <footer className="grid gap-x-8 gap-y-3 px-4 py-3 lg:grid-cols-[minmax(17rem,2fr)_3fr] lg:items-center">
+      <footer className="grid gap-x-5 gap-y-3 border-t border-line px-3 py-3 lg:grid-cols-[minmax(17rem,2fr)_3fr] lg:items-center">
         <DashboardHUD />
         <TimeSlider />
       </footer>

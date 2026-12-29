@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react';
-import { EXAMPLE_PRICES, formatMoney, formatMwh, formatShare, moneyOf, resultsOf } from '../data/results';
+import { EXAMPLE_PRICES, formatLand, formatMoney, formatMwh, formatShare, moneyOf, resultsOf } from '../data/results';
 import { layoutFor } from '../data/siteApi';
 import { usePlatformStore } from '../store/usePlatformStore';
 import type { SiteLayout } from '../types/platform';
 import { FieldPlan } from './FieldPlan';
-import { mainButton, quietButton } from './Readings';
+import { inputBox, mainButton, quietButton } from './Readings';
 
 const NOW = 'now';
 
@@ -31,7 +31,7 @@ export function CompareTool() {
     const list = new Map<string, SiteLayout>();
     for (const d of designs) {
       const changed = fields.map((f) => (f.id === id ? { ...f, ...d.design } : f));
-      list.set(d.id, layoutFor(id, changed, d.design, climate));
+      list.set(d.id, layoutFor(id, changed, { [id]: d.design }, climate));
     }
     return list;
   }, [designs, fields, id, climate]);
@@ -51,6 +51,7 @@ export function CompareTool() {
     { label: 'Power in a year', of: ({ r }) => formatMwh(r.kwh) },
     { label: 'Light on crops, a day', of: ({ r }) => `${r.light.toFixed(1)} mol/m²` },
     { label: 'Harvest, next to no panels', of: ({ r }) => formatShare(r.harvestShare) },
+    { label: 'Land score', of: ({ r }) => formatLand(r.land) },
     ...under.map((c) => ({
       label: c.zone.crop,
       of: ({ r }: (typeof both)[number]) => {
@@ -83,7 +84,7 @@ export function CompareTool() {
             maxLength={40}
             placeholder={`Design ${designs.length + 1}`}
             onChange={(e) => setName(e.target.value)}
-            className="mt-1 w-full rounded border border-line bg-white px-2.5 py-2"
+            className={`mt-1 w-full px-2.5 py-2 ${inputBox}`}
           />
         </label>
         <button type="submit" className={mainButton}>Save design</button>
@@ -105,7 +106,7 @@ export function CompareTool() {
                       aria-label={side ? 'Second design' : 'First design'}
                       value={shown[side]}
                       onChange={(e) => pick(side, e.target.value)}
-                      className="w-full rounded border border-line bg-white px-1.5 py-1.5 font-medium"
+                      className={`w-full px-1.5 py-1.5 font-medium ${inputBox}`}
                     >
                       <option value={NOW}>Field now</option>
                       {designs.map((d) => (
@@ -126,7 +127,7 @@ export function CompareTool() {
                     {[a, b].map((text, i) => (
                       <td
                         key={i}
-                        className={`py-1.5 pl-2 text-right tabular-nums ${a === b ? 'text-slate' : 'font-medium'}`}
+                        className={`py-1.5 pl-2 text-right font-mono text-sm ${a === b ? 'text-slate' : ''}`}
                       >
                         {text}
                       </td>
