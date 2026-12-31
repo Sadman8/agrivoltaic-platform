@@ -133,6 +133,7 @@ function BestLayout() {
     layout.site.id,
     layout.site.climate?.key,
     layout.site.outline,
+    layout.site.free,
     layout.tracker.panel,
     layout.zones.map((z) => [z.plant, z.plantedAtBest || z.planted, z.later, z.strips]),
   ]);

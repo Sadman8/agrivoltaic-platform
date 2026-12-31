@@ -1,3 +1,4 @@
+import { toRowAxes } from '../geo/rowShape';
 import { holdsPoint } from '../geo/shapes';
 import { fenceAround } from '../geo/fence';
 import type { GroundPoint, SiteLayout } from '../types/platform';
@@ -65,20 +66,28 @@ function clear(from: Spot, to: Spot, layout: SiteLayout, now?: Record<string, nu
   const half = layout.tracker.width / 2;
   const [west, east] = [Math.min(from.x, to.x) - half, Math.max(from.x, to.x) + half];
   const [dx, dy, dz] = [to.x - from.x, to.y - from.y, to.z - from.z];
+  // Turned rows see both points on their own axes.
+  const turned = new Map(layout.rows.filter((r) => r.turn).map((r) => {
+    const [a, b] = [toRowAxes(r.center, r.turn, from.x, from.z), toRowAxes(r.center, r.turn, to.x, to.z)];
+    return [r, { u: a.u, v: a.v, du: b.u - a.u, dv: b.v - a.v }];
+  }));
   let open = 0;
   for (const tried of TILTS) {
     const blocked = layout.rows.some((r) => {
       const { x, z } = r.center;
-      if (x < west || x > east) return false;
+      const own = turned.get(r);
+      if (own ? Math.max(own.u, own.u + own.du) < -half || Math.min(own.u, own.u + own.du) > half : x < west || x > east) return false;
+      const wide = own ? own.du : dx;
       // A panel is a line when it is looked at from the end of its row.
       const tilt = now ? (now[r.id] ?? 0) : tried;
       const [ux, uy] = [Math.cos(tilt), -Math.sin(tilt)];
-      const cross = dx * uy - dy * ux;
+      const cross = wide * uy - dy * ux;
       if (Math.abs(cross) < 1e-9) return false;
-      const [px, py] = [x - from.x, r.height - from.y];
+      const [px, py] = [own ? -own.u : x - from.x, r.height - from.y];
       const t = (px * uy - py * ux) / cross;
-      const along = (px * dy - py * dx) / cross;
-      return t > 0.001 && t < 0.999 && Math.abs(along) <= half && Math.abs(from.z + dz * t - z) <= r.length / 2;
+      const along = (px * dy - py * wide) / cross;
+      const far = own ? own.v + own.dv * t : from.z + dz * t - z;
+      return t > 0.001 && t < 0.999 && Math.abs(along) <= half && Math.abs(far) <= r.length / 2;
     });
     if (!blocked) open++;
   }

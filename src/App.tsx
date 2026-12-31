@@ -14,7 +14,7 @@ import { StepButtons, ToolRail } from './components/ToolBar';
 import { ToolPanel } from './components/ToolPanel';
 import { Tour } from './components/Tour';
 import { WalkControls } from './components/WalkControls';
-import { holdText, turns } from './data/control';
+import { baysOff, holdText, sameTurn, turns } from './data/control';
 import { isSample } from './data/siteApi';
 import { TelemetrySocket } from './data/telemetrySocket';
 import { DualModeContainer } from './maps/DualModeContainer';
@@ -50,9 +50,11 @@ function useRunningText(): string {
   if (!rows.length) return '';
   if (c.wash) return 'Panels are being washed';
   if (c.solarOff) return 'Solar is turned off';
+  if (c.still) return 'No grid and no battery, so the solar waits';
   if (c.rowsOff.length) return `Solar is off in ${c.rowsOff.length} ${c.rowsOff.length === 1 ? 'row' : 'rows'}`;
+  if (rows.some((r) => baysOff(c, r).length)) return 'Solar is off in part of the field';
   if (!rows.some(turns)) return '';
-  if (c.hold !== null) return `Panels ${holdText(c.hold)}`;
+  if (c.hold !== null) return `Panels ${holdText(c.hold, sameTurn(rows.filter(turns)))}`;
   return Object.values(c.rowHold).some((v) => v !== null) ? 'Some rows do not follow the sun' : '';
 }
 

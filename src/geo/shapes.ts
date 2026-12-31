@@ -97,9 +97,11 @@ function turn(a: GroundPoint, b: GroundPoint, c: GroundPoint): number {
   return Math.sign((b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x));
 }
 
-function cross(a: GroundPoint, b: GroundPoint, c: GroundPoint, d: GroundPoint): boolean {
+/** True when the line from a to b crosses the one from c to d. */
+export function crosses(a: GroundPoint, b: GroundPoint, c: GroundPoint, d: GroundPoint): boolean {
   return turn(a, b, c) !== turn(a, b, d) && turn(c, d, a) !== turn(c, d, b);
 }
+const cross = crosses;
 
 /** True when two sides of a drawn outline cross each other, like a bow tie. */
 export function crossesItself(outline: GroundPoint[]): boolean {

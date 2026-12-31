@@ -1,4 +1,5 @@
 import { neighboursOf, rowAngles, shadeFromNeighbour } from '../geo/shadeModel';
+import { sunFor } from '../geo/rowShape';
 import { hiddenShare, meanSky, rowSkylines } from '../geo/skyline';
 import { sunAtMoment, type SunState } from '../geo/sunPosition';
 import type { Climate, LngLat, Running, SiteLayout } from '../types/platform';
@@ -16,8 +17,10 @@ export function onGlass(
   sky = 1,
   /** Share of the light on open ground that the back of the panel turns into power as well. */
   back = 0,
+  turn = 0,
 ): { watts: number; glassTemp: number; perKw: number } {
-  const facing = Math.max(0, sun.direction.x * Math.sin(angle) + sun.direction.y * Math.cos(angle));
+  /** Which way the row runs. */
+  const facing = Math.max(0, sunFor(sun, turn).direction.x * Math.sin(angle) + sun.direction.y * Math.cos(angle));
   // Sunlight landing on the tilted panels, W/m2.
   const front = light.beam * facing * lit + ((light.diffuse * (1 + Math.cos(angle))) / 2) * sky;
   const watts = front + (light.direct + light.diffuse) * sky * back;
@@ -70,9 +73,9 @@ export function rowYields(
   const angles = rowAngles(sun, rows, tracker);
   const perKw = angles.map((angle, i) => {
     const lit = 1 - shadeFromNeighbour(sun, rows, angles, tracker.width, i);
-    if (!houses) return onGlass(sun, light, airTempC, angle, lit, 1, backShare(layout, i)).perKw;
+    if (!houses) return onGlass(sun, light, airTempC, angle, lit, 1, backShare(layout, i), rows[i].turn).perKw;
     const sunny = lit * (1 - hiddenShare(houses[i], sun));
-    return onGlass(sun, light, airTempC, angle, sunny, meanSky(houses[i]), backShare(layout, i)).perKw;
+    return onGlass(sun, light, airTempC, angle, sunny, meanSky(houses[i]), backShare(layout, i), rows[i].turn).perKw;
   });
   return { angles, perKw };
 }

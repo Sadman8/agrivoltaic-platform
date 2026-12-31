@@ -377,6 +377,7 @@ html:has(.on-land) {
     --color-paper: #ffffff;
     --color-raise: #ffffff;
     --color-mist: #e6eaee;
+    --color-well: #eef1f4;
     --color-line: #d3dae1;
     --color-edge: #c3ccd5;
     --color-accent: #0b7f74;
@@ -411,6 +412,9 @@ html:has(.on-land) {
     display: block;
   }
 
+  .report .report-part.print-hide {
+    display: none;
+  }
   .report .report-part + .report-part {
     break-before: page;
   }
@@ -528,6 +532,12 @@ html:has(.on-land) {
 
 .row-dead {
   background: repeating-linear-gradient(135deg, var(--color-alert) 0 3px, var(--color-well) 3px 7px);
+}
+
+/* A row of which some panels are off */
+.row-part {
+  background: linear-gradient(180deg, var(--color-chart) 0 55%, var(--color-well) 55%);
+  box-shadow: inset 0 0 0 2px var(--color-alert);
 }
 
 /* A panel row in the control panel while it is being washed */

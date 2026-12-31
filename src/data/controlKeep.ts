@@ -1,5 +1,5 @@
 import { CAM_HEIGHTS, MOST_CAMS, type Cam } from './cameras';
-import { ACTS, isEvent, MODES, SENSES, type Controls, type Limit, type LogEntry, type Point, type Rule, type Visit, type WaterTime } from './control';
+import { ACTS, GOALS, isEvent, MODES, SENSES, type Controls, type Goal, type Limit, type LogEntry, type Point, type Rule, type Visit, type WaterTime } from './control';
 import { KINDS, MOST_TROUBLES, type Trouble } from './trouble';
 
 /** Keeps the control panel of every field, in this browser only. */
@@ -30,6 +30,13 @@ const isCam = (m: Loose) =>
   isText(m.id) && isText(m.name) && within(m.role, ['entry', 'pump', 'field']) && inside(m.x, -5000, 5000) && inside(m.z, -5000, 5000) &&
   inside(m.height, ...CAM_HEIGHTS) && inside(m.bearing, 0, 360);
 
+/** Older versions only kept who came first. */
+function orderFrom(v: Loose): Goal[] {
+  const { order, first } = v;
+  if (Array.isArray(order) && order.length === GOALS.length && GOALS.every((g) => order.includes(g))) return order as Goal[];
+  return first === 'battery' ? ['battery', 'farm', 'pump', 'grid'] : first === 'sell' ? ['grid', 'farm', 'pump', 'battery'] : GOALS;
+}
+
 /** Saved data can be old or edited by hand. What does not fit is left out; null if it is no use. */
 function controlsFrom(v: unknown): Controls | null {
   if (!isObject(v) || !isObject(v.readings) || !isTime(v.readings.at)) return null;
@@ -56,11 +63,16 @@ function controlsFrom(v: unknown): Controls | null {
     stopped: isTime(v.stopped) ? v.stopped : null,
     solarOff: yes('solarOff', false),
     rowsOff: texts(v.rowsOff),
+    partsOff: mapOf<number[]>(v.partsOff, (x) => Array.isArray(x) && x.length > 0 && x.every((n) => Number.isInteger(n) && inside(n, 0, 99))),
+    still: yes('still', false),
     hold: isAngle(v.hold) ? (v.hold as number) : null,
     rowHold: mapOf(v.rowHold, (x) => x === null || isAngle(x)),
     autoFlat: yes('autoFlat', false),
     windLimit: number('windLimit', 10, 200, 60),
-    first: within(v.first, ['farm', 'battery', 'sell']) ? v.first : 'farm',
+    order: orderFrom(v),
+    farmOff: yes('farmOff', false),
+    gridOff: yes('gridOff', false),
+    batteryOff: yes('batteryOff', false),
     reserve: number('reserve', 0, 100, 20),
     charge: isObject(charge) && isTime(charge.at) && inside(charge.kwh, 0, 1e6) ? { at: charge.at, kwh: charge.kwh } : null,
     dust: isObject(v.dust) && isTime(v.dust.at) && inside(v.dust.percent, 0, 100) ? { at: v.dust.at, percent: v.dust.percent } : { at, percent: 0 },

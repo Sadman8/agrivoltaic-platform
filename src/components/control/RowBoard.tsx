@@ -1,29 +1,31 @@
-import { dead, holdOf, holdText, rowOff, turns, washing, type Controls } from '../../data/control';
+import { baysOff, dead, holdOf, holdText, rowOff, turns, washing, type Controls } from '../../data/control';
+import { slabBounds } from '../../geo/rowShape';
 import type { PanelRow, SiteLayout } from '../../types/platform';
 import { quietButton } from '../Readings';
 
-type State = 'on' | 'held' | 'off' | 'wet' | 'dead';
+type State = 'on' | 'held' | 'part' | 'off' | 'wet' | 'dead';
 
 const LOOKS: Record<State, { fill: string; label: string }> = {
   on: { fill: 'bg-chart', label: 'On' },
   held: { fill: 'bg-chart-pick', label: 'Held at an angle' },
+  part: { fill: 'row-part', label: 'Partly off' },
   off: { fill: 'bg-well ring-2 ring-alert ring-inset', label: 'Off' },
   wet: { fill: 'row-wet', label: 'Being washed' },
   dead: { fill: 'row-dead', label: 'Broken cable or fuse' },
 };
 
 const stateOf = (c: Controls, row: PanelRow): State =>
-  dead(c, row.id) ? 'dead' : washing(c, row.id) ? 'wet' : rowOff(c, row.id) ? 'off' : turns(row) && holdOf(c, row.id) !== null ? 'held' : 'on';
+  dead(c, row.id) ? 'dead' : washing(c, row.id) ? 'wet' : rowOff(c, row.id) ? 'off' : baysOff(c, row).length ? 'part' : turns(row) && holdOf(c, row.id) !== null ? 'held' : 'on';
 
 /** The field from above. Every bar is a panel row that can be chosen. */
 export function RowBoard(props: { c: Controls; layout: SiteLayout; chosen: string[]; onChoose: (rows: string[]) => void }) {
   const { c, layout, chosen, onChoose } = props;
   const { rows, tracker } = layout;
   const half = Math.max(tracker.width / 2, 1);
-  const west = Math.min(...rows.map((r) => r.center.x)) - half;
-  const east = Math.max(...rows.map((r) => r.center.x)) + half;
-  const north = Math.min(...rows.map((r) => r.center.z - r.length / 2));
-  const south = Math.max(...rows.map((r) => r.center.z + r.length / 2));
+  const west = Math.min(...rows.map((r) => slabBounds(r, half * 2).minX));
+  const east = Math.max(...rows.map((r) => slabBounds(r, half * 2).maxX));
+  const north = Math.min(...rows.map((r) => slabBounds(r, half * 2).minZ));
+  const south = Math.max(...rows.map((r) => slabBounds(r, half * 2).maxZ));
   const [w, h] = [Math.max(east - west, 10), Math.max(south - north, 10)];
   const states = new Set(rows.map((r) => stateOf(c, r)));
   const side = (letter: string) => rows.filter((r) => r.id.startsWith(`${letter}-`)).map((r) => r.id);
@@ -45,13 +47,13 @@ export function RowBoard(props: { c: Controls; layout: SiteLayout; chosen: strin
         role="group"
         aria-label="Panel rows"
         className="relative w-full rounded-md bg-well"
-        style={{ aspectRatio: `${w + 6} / ${h + 6}`, maxHeight: '24rem', minHeight: '9rem' }}
+        style={{ aspectRatio: `${w + 6} / ${h + 6}`, maxWidth: `${Math.max(12, (24 * (w + 6)) / (h + 6))}rem` }}
       >
         <div className="absolute inset-2">
           {rows.map((r) => {
             const picked = chosen.includes(r.id);
             const state = stateOf(c, r);
-            const tilt = turns(r) ? `panels ${holdText(holdOf(c, r.id))}` : 'fixed';
+            const tilt = turns(r) ? `panels ${holdText(holdOf(c, r.id), r.turn)}` : 'fixed';
             return (
               <button
                 key={r.id}
@@ -66,6 +68,7 @@ export function RowBoard(props: { c: Controls; layout: SiteLayout; chosen: strin
                   top: `${((r.center.z - r.length / 2 - north) / h) * 100}%`,
                   width: `${(tracker.width / w) * 100}%`,
                   height: `${(r.length / h) * 100}%`,
+                  transform: r.turn ? `rotate(${r.turn}deg)` : undefined,
                 }}
               >
                 <span className={`rounded-[2px] ${LOOKS[state].fill} ${picked ? 'outline-2 outline-offset-2 outline-ink' : 'group-hover:brightness-125'}`} />

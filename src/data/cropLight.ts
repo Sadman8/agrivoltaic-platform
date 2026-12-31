@@ -6,6 +6,7 @@ import {
   trackerAngle,
 } from '../geo/shadeModel';
 import { bedSkylines, hiddenShare, meanSky } from '../geo/skyline';
+import { areaWithin, slabCorners } from '../geo/rowShape';
 import { sunAtMoment, type SunState } from '../geo/sunPosition';
 import type { Climate, CropZone, LngLat, PanelRow, SiteLayout } from '../types/platform';
 import { irradianceAt, PAR_PER_WATT } from './weather';
@@ -109,7 +110,7 @@ const byContent = new Map<string, Map<string, Spot>>();
 const byLayout = new WeakMap<SiteLayout, Map<string, Spot>>();
 const openSpots = new Map<string, Spot>();
 
-const rowText = (r: PanelRow) => `${r.center.x},${r.center.z},${r.height},${r.bays},${r.tilt}`;
+const rowText = (r: PanelRow) => `${r.center.x},${r.center.z},${r.height},${r.bays},${r.tilt},${r.turn}`;
 
 function spotsOf(layout: SiteLayout): Map<string, Spot> {
   const known = byLayout.get(layout);
@@ -127,7 +128,8 @@ function spotsOf(layout: SiteLayout): Map<string, Spot> {
     const near = zones.map((zone) => {
       const b = zone.bounds;
       return rows.flatMap((r, i) => {
-        const away = Math.max(b.minX - r.center.x, r.center.x - b.maxX, 0);
+        const reach = r.turn ? Math.abs(Math.sin(r.turn * DEG)) * (r.length / 2) : 0;
+        const away = Math.max(b.minX - r.center.x, r.center.x - b.maxX, 0) - reach;
         return away < SHADOW_REACH ? [i] : [];
       });
     });
@@ -140,7 +142,7 @@ function spotsOf(layout: SiteLayout): Map<string, Spot> {
     table.forEach((sun, t) => {
       if (!sun) return;
       const angles = rows.map((r, i) =>
-        r.tilt === 'sun' ? trackerAngle(sun, beside[i].gap, tracker) : r.tilt * DEG,
+        r.tilt === 'sun' ? trackerAngle(sun, beside[i].gap, tracker, r.turn) : r.tilt * DEG,
       );
       zones.forEach((zone, k) => {
         const shade = shades[k];
@@ -183,7 +185,12 @@ function coverage(zone: CropZone, rows: PanelRow[], width: number): number {
   let total = 0;
   for (const s of zone.strips) {
     total += (s.maxX - s.minX) * (s.maxZ - s.minZ);
-    for (const { center, length } of rows) {
+    for (const row of rows) {
+      const { center, length } = row;
+      if (row.turn) {
+        covered += areaWithin(slabCorners(row, width), s);
+        continue;
+      }
       const x = Math.min(s.maxX, center.x + width / 2) - Math.max(s.minX, center.x - width / 2);
       const z = Math.min(s.maxZ, center.z + length / 2) - Math.max(s.minZ, center.z - length / 2);
       if (x > 0 && z > 0) covered += x * z;

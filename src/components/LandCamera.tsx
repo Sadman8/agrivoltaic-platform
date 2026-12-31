@@ -1,3 +1,4 @@
+import { slabBounds } from '../geo/rowShape';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { formatDistance } from '../data/powerGrid';
@@ -21,7 +22,7 @@ export async function askSensors(): Promise<void> {
 /** Ten steps south of the panels, looking at them. */
 function startSpot(): GroundPoint {
   const { rows, site } = usePlatformStore.getState().layout;
-  const ends = rows.map((r) => r.center.z + r.length / 2);
+  const ends = rows.map((r) => slabBounds(r, 4.6).maxZ);
   return { x: 0, z: (ends.length ? Math.max(...ends) : site.boundary.maxZ / 2) + 8 };
 }
 

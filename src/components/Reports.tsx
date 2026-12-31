@@ -1,4 +1,8 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { reportPart } from '../store/useDesignStore';
+import { AreaPage, BeforeAfterPage, DesignPage, TenYearsPage, useArea } from './ReportDesign';
+import { Block, Table } from './ReportBits';
+import { facing, runsText } from '../geo/rowShape';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { LEVEL_NAMES } from '../data/alerts';
 import { cleanAir, formatTonnes } from '../data/cleanAir';
 import { formatDay } from '../data/growthModel';
@@ -18,54 +22,14 @@ import { Figures, PageFrame } from './PageFrame';
 import { mainButton, quietButton } from './Readings';
 import { CashChart, CropCalendar, HourTable, LeverTable, MonthChart } from './ReportCharts';
 
-const PARTS = ['Overview', 'Power', 'Crops', 'Seasons', 'Money', 'Problems'] as const;
+const PARTS = ['Overview', 'Power', 'Crops', 'Seasons', 'Money', 'Ten years', 'One area', 'Before and after', 'Design and wiring', 'Problems'] as const;
 type Part = (typeof PARTS)[number];
+const HEAVY: readonly Part[] = ['Ten years', 'One area', 'Before and after', 'Design and wiring'];
 
-/** `long` lets it run on over two sheets of paper. */
-function Block({ title, note, long, children }: { title: string; note?: ReactNode; long?: boolean; children: ReactNode }) {
-  return (
-    <section className={long ? '' : 'report-block'}>
-      <h3 className="text-base font-semibold">{title}</h3>
-      {note && <p className="max-w-[42rem] text-slate">{note}</p>}
-      <div className="mt-2">{children}</div>
-    </section>
-  );
-}
-
-function Table({ head, rows }: { head: string[]; rows: { key: string; cells: ReactNode[] }[] }) {
-  return (
-    <div className="overflow-x-auto max-sm:pb-3">
-      <table className="w-full">
-        <thead className="text-sm text-slate">
-          <tr>
-            {head.map((h, i) => (
-              <th key={h} scope="col" className={`py-1 align-bottom font-normal ${i ? 'pl-3 text-right' : 'text-left'}`}>{h}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody className="tabular-nums">
-          {rows.map(({ key, cells }) => (
-            <tr key={key} className="border-t border-line">
-              {cells.map((cell, i) =>
-                i ? (
-                  <td key={head[i]} className="py-1.5 pl-3 text-right">{cell}</td>
-                ) : (
-                  <th key={head[i]} scope="row" className="py-1.5 text-left font-medium">{cell}</th>
-                ),
-              )}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-/** Rows that are set up the same way share a line. */
 function rowGroups(rows: PanelRow[]): { names: string; row: PanelRow; count: number }[] {
   const groups = new Map<string, PanelRow[]>();
   for (const r of rows) {
-    const key = `${r.height},${r.bays},${r.tilt}`;
+    const key = `${r.height},${r.bays},${r.tilt},${r.turn}`;
     groups.set(key, [...(groups.get(key) ?? []), r]);
   }
   return [...groups.values()].map((list) => ({
@@ -90,8 +54,26 @@ export function Reports({ onClose }: { onClose: () => void }) {
   const c = useControls();
   const now = useControlStore((s) => s.now);
   const alerts = useAlerts();
-  const [part, setPart] = useState<Part>('Overview');
+  const [part, setPart] = useState<Part>(() => (reportPart.next === 'One area' ? 'One area' : 'Overview'));
+  useEffect(() => {
+    reportPart.next = null;
+  }, []);
+  // The first page shows at once; the heavier ones follow.
+  const [all, setAll] = useState(false);
+  useEffect(() => {
+    const wait = setTimeout(() => setAll(true), 400);
+    return () => clearTimeout(wait);
+  }, []);
+  const [tenReady, setTenReady] = useState(false);
+  const area = useArea(layout);
   const top = useRef<HTMLHeadingElement>(null);
+  const line = useRef<HTMLElement>(null);
+  // On a phone the chosen part may be further along in the line.
+  useEffect(() => {
+    const box = line.current;
+    const tab = box?.querySelector<HTMLElement>('[aria-current]');
+    if (box && tab) box.scrollLeft += tab.getBoundingClientRect().left - box.getBoundingClientRect().left - (box.clientWidth - tab.clientWidth) / 2;
+  }, [part]);
 
   const { site, rows } = layout;
   const prices = ownPrices ?? EXAMPLE_PRICES;
@@ -173,8 +155,8 @@ export function Reports({ onClose }: { onClose: () => void }) {
                     ? 'following the sun'
                     : row.tilt === 0
                       ? 'fixed flat'
-                      : `fixed at ${Math.abs(row.tilt)}° to the ${row.tilt > 0 ? 'east' : 'west'}`
-                }, ${row.moduleCount * count} panels`}
+                      : `fixed at ${Math.abs(row.tilt)}° to the ${facing(row.turn, row.tilt)}`
+                }, ${row.turn ? `running ${runsText(row.turn)}, ` : ''}${row.moduleCount * count} panels`}
               </li>
             ))}
           </ul>
@@ -281,6 +263,10 @@ export function Reports({ onClose }: { onClose: () => void }) {
         </Block>
       </>
     ),
+    'Ten years': <TenYearsPage key={site.id} layout={layout} onReady={setTenReady} />,
+    'One area': <AreaPage layout={layout} prices={prices} c={c} />,
+    'Before and after': <BeforeAfterPage layout={layout} prices={prices} />,
+    'Design and wiring': <DesignPage layout={layout} c={c} now={now} />,
     Problems: (
       <>
         {alerts.length ? (
@@ -315,10 +301,13 @@ export function Reports({ onClose }: { onClose: () => void }) {
     ),
   };
 
+  // A page that still asks for something stays out of the PDF.
+  const empty = (p: Part) => (p === 'Ten years' && !tenReady) || (p === 'One area' && !area.some);
+
   return (
     <PageFrame page="report" title={`${site.name} report`} onClose={onClose} className="report">
       <div className="mx-auto max-w-[76rem] gap-8 px-3 pt-5 pb-16 sm:px-6 lg:grid lg:grid-cols-[11rem_minmax(0,1fr)] print:block print:max-w-none print:p-0">
-        <nav aria-label="Parts of the report" className="print-hide mb-5 flex gap-1 overflow-x-auto lg:sticky lg:top-18 lg:mb-0 lg:flex-col lg:self-start">
+        <nav ref={line} aria-label="Parts of the report" className="print-hide mb-5 flex gap-1 overflow-x-auto lg:sticky lg:top-18 lg:mb-0 lg:flex-col lg:self-start">
           {PARTS.map((p) => (
             <button
               key={p}
@@ -349,9 +338,9 @@ export function Reports({ onClose }: { onClose: () => void }) {
             <button type="button" onClick={() => window.print()} className={`print-hide hidden sm:block ${mainButton}`}>Print or save as PDF</button>
           </header>
           {PARTS.map((p) => (
-            <article key={p} aria-label={p} className={`report-part space-y-6 ${p === part ? '' : 'hidden'}`}>
+            <article key={p} aria-label={p} className={`report-part space-y-6 ${p === part ? '' : 'hidden'} ${empty(p) ? 'print-hide' : ''}`}>
               <h2 className="text-xl font-semibold">{p}</h2>
-              {pages[p]}
+              {(all || p === part || !HEAVY.includes(p)) && pages[p]}
             </article>
           ))}
           <footer className="mt-8 border-t border-line pt-3 text-sm text-slate">

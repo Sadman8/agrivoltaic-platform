@@ -1,6 +1,6 @@
 import { usePlatformStore } from '../store/usePlatformStore';
 import type { RowSetup } from '../types/platform';
-import { MOVE_STEP, placeForRow, placeProblem, setupOf, snap } from './panels';
+import { MOVE_STEP, piecesOf, placeForRow, placeProblem, setupOf, snap } from './panels';
 
 /** Changes to single rows, shared by the details panel, the 2D map and the 3D field. */
 
@@ -16,7 +16,7 @@ export function changeRow(id: string, change: Partial<RowSetup>): boolean {
   const row = rows.find((r) => r.id === id);
   if (!row) return false;
   const next = { ...row, ...change };
-  if (next.x === row.x && next.z === row.z && next.height === row.height && next.bays === row.bays && next.tilt === row.tilt) {
+  if (next.x === row.x && next.z === row.z && next.height === row.height && next.bays === row.bays && next.tilt === row.tilt && (next.turn ?? 0) === (row.turn ?? 0)) {
     setRowProblem(null);
     return true;
   }
@@ -68,6 +68,16 @@ export function addRowLike(id: string): void {
   }
   setRows([...rows, row]);
   selectEntity('panel', row.id);
+}
+
+/** Cuts a row in the middle; one pair of panels makes way for the gap. */
+export function splitRow(id: string): void {
+  const { rows } = current();
+  const row = rows.find((r) => r.id === id);
+  if (!row) return;
+  const middle = Math.floor(row.bays / 2);
+  const pieces = piecesOf(row, (bay) => bay !== middle, rows);
+  usePlatformStore.getState().setRows(rows.flatMap((r) => (r.id === id ? pieces : [r])));
 }
 
 export function removeRow(id: string): void {

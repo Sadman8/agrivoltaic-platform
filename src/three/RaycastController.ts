@@ -14,6 +14,10 @@ export interface Dragging {
   grab: (hit: Hit) => { center: GroundPoint; height: number } | null;
   move: (id: string, from: GroundPoint, dx: number, dz: number) => void;
   busy: (dragging: boolean) => void;
+  /** Someone let go of what was pulled. */
+  drop: () => void;
+  /** While this is on, a pull draws a line on the ground instead of anything else. */
+  drawing: { on: () => boolean; start: (at: GroundPoint) => void; move: (at: GroundPoint) => void; end: () => void };
 }
 
 const CLICK_SLOP_PX = 5;
@@ -27,7 +31,9 @@ export class RaycastController {
   private pending: PointerEvent | null = null;
   private readonly abort = new AbortController();
   private enabled = true;
-  private held: { id: string; from: GroundPoint; plane: THREE.Plane; start: THREE.Vector3; pointerId: number } | null = null;
+  private drew = false;
+  /** `id` is null while a line is drawn. */
+  private held: { id: string | null; from: GroundPoint; plane: THREE.Plane; start: THREE.Vector3; pointerId: number } | null = null;
 
   constructor(
     private readonly element: HTMLElement,
@@ -51,8 +57,9 @@ export class RaycastController {
       (e) => {
         const start = this.down;
         this.down = null;
+        this.drew = this.held !== null && this.held.id === null;
         this.release();
-        if (!start || e.button !== 0 || !this.enabled) return;
+        if (!start || e.button !== 0 || !this.enabled || this.drew) return;
         const moved = Math.hypot(e.clientX - start.x, e.clientY - start.y);
         if (moved <= CLICK_SLOP_PX) this.onPick(this.pick(e));
       },
@@ -75,6 +82,11 @@ export class RaycastController {
     const e = this.pending;
     if (!e) return;
     this.pending = null;
+    if (this.dragging.drawing.on()) {
+      this.element.style.cursor = 'crosshair';
+      this.tooltip.hidden = true;
+      return;
+    }
     const hit = this.pick(e);
     this.element.style.cursor = hit ? 'pointer' : '';
     if (!hit) {
@@ -101,6 +113,17 @@ export class RaycastController {
     this.down = { x: e.clientX, y: e.clientY };
     this.hideTooltip();
     if (!this.enabled || e.button !== 0 || !e.isPrimary) return;
+    if (this.dragging.drawing.on()) {
+      this.aim(e);
+      const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+      const start = this.raycaster.ray.intersectPlane(plane, new THREE.Vector3());
+      if (!start) return;
+      this.held = { id: null, from: { x: start.x, z: start.z }, plane, start, pointerId: e.pointerId };
+      this.dragging.busy(true);
+      this.element.setPointerCapture(e.pointerId);
+      this.dragging.drawing.start(this.held.from);
+      return;
+    }
     const hit = this.pick(e);
     const grip = hit && this.dragging.grab(hit);
     if (!hit || !grip) return;
@@ -120,14 +143,18 @@ export class RaycastController {
     const at = this.raycaster.ray.intersectPlane(held.plane, new THREE.Vector3());
     // Near the horizon a small movement would throw the row far away.
     if (!at || at.distanceTo(this.camera.position) > 600) return;
-    this.dragging.move(held.id, held.from, at.x - held.start.x, at.z - held.start.z);
+    if (held.id === null) this.dragging.drawing.move({ x: at.x, z: at.z });
+    else this.dragging.move(held.id, held.from, at.x - held.start.x, at.z - held.start.z);
   }
 
   private release(): void {
-    if (!this.held) return;
+    const { held } = this;
+    if (!held) return;
     this.held = null;
     this.element.style.cursor = '';
     this.dragging.busy(false);
+    if (held.id === null) this.dragging.drawing.end();
+    else this.dragging.drop();
   }
 
   dispose(): void {

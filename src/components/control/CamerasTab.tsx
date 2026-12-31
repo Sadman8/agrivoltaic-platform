@@ -18,7 +18,7 @@ const COMPASS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-we
 const compass = (bearing: number) => COMPASS[Math.round(bearing / 45) % 8];
 
 /** The slice of ground in front of a camera, as an SVG path. */
-function slice({ x, z, bearing }: Pick<Cam, 'x' | 'z' | 'bearing'>): string {
+export function slice({ x, z, bearing }: Pick<Cam, 'x' | 'z' | 'bearing'>): string {
   const p = (a: number) => `${x + Math.sin(a * DEG) * CAM_REACH} ${z - Math.cos(a * DEG) * CAM_REACH}`;
   return `M${x} ${z}L${p(bearing - CAM_VIEW / 2)}A${CAM_REACH} ${CAM_REACH} 0 0 1 ${p(bearing + CAM_VIEW / 2)}Z`;
 }
@@ -53,7 +53,7 @@ function Plan(props: { cams: Cam[]; layout: SiteLayout; chosen: string; turned: 
       <polygon points={site.outline.map((p) => `${p.x},${p.z}`).join(' ')} className="fill-none stroke-slate" strokeWidth="0.5" />
       <rect x={site.yard.minX} y={site.yard.minZ} width={site.yard.maxX - site.yard.minX} height={site.yard.maxZ - site.yard.minZ} className="fill-none stroke-slate" strokeWidth="0.4" strokeDasharray="1.6 1.2" />
       {rows.map((r) => (
-        <rect key={r.id} x={r.center.x - tracker.width / 2} y={r.center.z - r.length / 2} width={tracker.width} height={r.length} className="fill-ink/25" />
+        <rect key={r.id} x={r.center.x - tracker.width / 2} y={r.center.z - r.length / 2} width={tracker.width} height={r.length} transform={r.turn ? `rotate(${r.turn} ${r.center.x} ${r.center.z})` : undefined} className="fill-ink/25" />
       ))}
       {cams.map((cam) => {
         const on = cam.id === chosen;

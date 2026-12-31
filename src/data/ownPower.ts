@@ -57,6 +57,8 @@ const WORK_TO = 17;
 /** Share of a battery that may be used, and what comes back of the power that goes in. */
 export const BATTERY_MAY = 0.8;
 export const COMES_BACK = 0.9;
+/** Most batteries fill or empty in no less than two hours: 0.5 kW for each kWh of their size. */
+export const BATTERY_PACE = 0.5;
 
 /** Use in each hour of a usual day of one month, in kW. */
 function useOn(use: PowerUse, pumpDay: number, pumpHours: number): number[] {
@@ -75,6 +77,9 @@ function pumpDayOf(layout: SiteLayout, pump: PumpSetup, month: number): number {
 }
 
 const pumpHours = (pump: PumpSetup) => Math.max(1, Math.round(pump.hours));
+
+/** What the farm uses in each hour of any day without the pump, in kW. */
+export const farmByHour = (use: PowerUse): number[] => useOn(use, 0, 1);
 
 /** What the farm uses in each hour of a usual day of one month, in kW. */
 export const needByHour = (layout: SiteLayout, use: PowerUse, pump: PumpSetup, month: number): number[] =>
@@ -98,7 +103,7 @@ function dayOf(made: number[], need: number[], battery: number): Day {
     for (let h = 0; h < 24; h++) {
       const direct = Math.min(made[h], need[h]);
       const extra = made[h] - direct;
-      const into = Math.min(extra, (room - kept) / COMES_BACK);
+      const into = Math.min(extra, (room - kept) / COMES_BACK, battery * BATTERY_PACE);
       kept += into * COMES_BACK;
       const out = Math.min(kept, need[h] - direct);
       kept -= out;

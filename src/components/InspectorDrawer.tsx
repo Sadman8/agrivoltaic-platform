@@ -1,3 +1,4 @@
+import { bedArea } from '../data/freeAreas';
 import { LocateFixed, X } from 'lucide-react';
 import { useEffect, useMemo } from 'react';
 import { lostToHouses, openSpot, spotOf } from '../data/cropLight';
@@ -14,7 +15,6 @@ import {
 } from '../data/growthModel';
 import { groundToLngLat } from '../geo/projection';
 import { dailyLight } from '../geo/shadeModel';
-import { rectArea } from '../geo/shapes';
 import { siteClock } from '../geo/sunPosition';
 import { useControls } from '../store/useControlStore';
 import { usePlatformStore } from '../store/usePlatformStore';
@@ -145,7 +145,7 @@ function ZoneDetails({ beds, frame }: { beds: CropZone; frame: TelemetryFrame })
   const share = light.zoneShare[zone.id];
   const mol = light.openMol * share;
   const spot = spotOf(layout, zone);
-  const area = Math.round(zone.strips.reduce((sum, s) => sum + rectArea(s), 0));
+  const area = Math.round(bedArea(zone, layout.site));
   const [low, high] = zone.moistureRange;
 
   const water = !reading.growth.standing

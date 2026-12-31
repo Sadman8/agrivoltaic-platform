@@ -1,3 +1,4 @@
+import { slabCorners } from '../geo/rowShape';
 import type { Feature, FeatureCollection, Geometry } from 'geojson';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -472,14 +473,13 @@ export class EarthMap {
         feature({ type: 'Polygon', coordinates: [ring] }, { free }),
         feature({ type: 'Polygon', coordinates: rect(yard) }, { free }),
       ]));
-      const half = layout.tracker.width / 2;
       panels.setData(collection(layout.rows.map((r) => feature(
         {
           type: 'Polygon',
-          coordinates: rect({
-            minX: r.center.x - half, maxX: r.center.x + half,
-            minZ: r.center.z - r.length / 2, maxZ: r.center.z + r.length / 2,
-          }),
+          coordinates: [[...slabCorners(r, layout.tracker.width), slabCorners(r, layout.tracker.width)[0]].map((p) => {
+            const c = groundToLngLat(p, at);
+            return [c.lng, c.lat];
+          })],
         },
         { base: r.height - 0.12, top: r.height + 0.12 },
       ))));

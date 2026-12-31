@@ -1,3 +1,4 @@
+import { DesignMarks, type Drawn, FreeBuilder } from './builders/PlaceBuilder';
 import * as THREE from 'three';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import { bearingTo, CAM_VIEW, camsOf, sees, type Cam } from '../data/cameras';
@@ -50,6 +51,21 @@ const LIVELY = 90_000;
 /** The night view of the cameras makes its own light. */
 const INFRARED = 0.9;
 
+/** What the scene tells when someone pulls something over the field. */
+export interface Pulls {
+  row: (id: string, from: GroundPoint, dx: number, dz: number) => void;
+  /** The chosen rows of the design tool, from where they stood. */
+  group: (dx: number, dz: number) => void;
+  drop: () => void;
+  line: { start: (at: GroundPoint) => void; move: (at: GroundPoint) => void; end: () => void };
+}
+
+/** What the design tool shows in the field; null while it is closed. */
+export interface DesignView extends Drawn {
+  drawing: boolean;
+  picked: Record<string, number[]>;
+}
+
 /**
  * Owns the renderer, the scene and the frame loop. React only creates it, forwards state to it
  * and disposes it. Frames are drawn only when something changed, which keeps laptops cool.
@@ -65,6 +81,9 @@ export class SceneManager {
   private place: SurroundingsBuilder | null = null;
   private readonly yard: YardBuilder;
   private readonly solar: SolarArrayBuilder;
+  private free: FreeBuilder;
+  private readonly marks: DesignMarks;
+  private design: DesignView | null = null;
   private readonly crops: CropZoneBuilder;
   private readonly sensors: SensorNodeBuilder;
   private machines: MachineBuilder;
@@ -109,7 +128,7 @@ export class SceneManager {
     private layout: SiteLayout,
     private readonly assets: SceneAssets,
     onPick: (hit: Hit | null) => void,
-    onDrag: (id: string, from: GroundPoint, dx: number, dz: number) => void,
+    private readonly pulls: Pulls,
     private readonly onStopWalking: () => void,
   ) {
     this.renderer = new THREE.WebGLRenderer({
@@ -137,6 +156,8 @@ export class SceneManager {
     this.buildPlace();
     this.yard = new YardBuilder(layout, assets, this.materials);
     this.solar = new SolarArrayBuilder(layout, assets, this.materials);
+    this.free = new FreeBuilder(layout, assets, this.materials);
+    this.marks = new DesignMarks(layout.tracker.width);
     this.crops = new CropZoneBuilder(layout, assets, this.materials);
     this.sensors = new SensorNodeBuilder(layout, assets, this.materials);
     this.machines = new MachineBuilder(layout);
@@ -152,6 +173,8 @@ export class SceneManager {
       this.crops.group,
       this.solar.group,
       this.sensors.group,
+      this.free.group,
+      this.marks.group,
     );
 
     const groundAt = (x: number, z: number) => heightAt(this.layout, x, z);
@@ -175,7 +198,9 @@ export class SceneManager {
       onPick,
       {
         grab: (hit) => this.grabRow(hit),
-        move: (id, from, dx, dz) => onDrag(id, from, dx, dz),
+        move: (id, from, dx, dz) => (this.design ? this.pulls.group(dx, dz) : this.pulls.row(id, from, dx, dz)),
+        drop: () => this.design && this.pulls.drop(),
+        drawing: { ...pulls.line, on: () => !!this.design?.drawing },
         busy: (dragging) => {
           this.camera.controls.enabled = !dragging && !this.walker.active;
         },
@@ -228,7 +253,13 @@ export class SceneManager {
       this.scene.add(this.terrain.group);
       this.buildPlace();
     }
-    if (layout.rows !== before.rows) {
+    const places = JSON.stringify(layout.site.free) !== JSON.stringify(before.site.free);
+    if (places) {
+      this.free.dispose();
+      this.free = new FreeBuilder(layout, this.assets, this.materials);
+      this.scene.add(this.free.group);
+    }
+    if (layout.rows !== before.rows || places) {
       this.solar.setRows(layout.rows);
       this.crops.setRows(layout);
     }
@@ -309,7 +340,16 @@ export class SceneManager {
   setRunning(running: Running): void {
     this.running = running;
     this.solar.setMarks(running.off, running.wet);
+    this.solar.setParts('off', running.parts);
     if (this.iso) this.setTime(this.iso);
+  }
+
+  /** Shows the area that someone works on, and the places its rows would get. */
+  setDesign(design: DesignView | null): void {
+    this.design = design;
+    this.marks.show(design ?? { area: null, closed: false, ghost: null });
+    this.solar.setParts('chosen', design && !design.ghost ? design.picked : {});
+    this.invalidate();
   }
 
   /** While the days race past, the same light fair-weather clouds are kept, so nothing flickers. */
@@ -431,7 +471,8 @@ export class SceneManager {
     if (trouble && kind && KINDS[kind].sort === 'wash') {
       // The ladder leans on the west side and the person stands on the east side; a branch lies on the glass.
       const west = kind === 'tool' || (kind === 'branch' && (this.watch.tilts[trouble.target] ?? 0) < 0);
-      this.camera.flyTo(spot, this.camera.distanceFor(spot.span), west ? 65 : 295, 28);
+      const { turn = 0 } = this.layout.rows.find((r) => r.id === trouble.target) ?? {};
+      this.camera.flyTo(spot, this.camera.distanceFor(spot.span), (west ? 65 : 295) + turn, 28);
       return;
     }
     // The meters of the pump face south.
@@ -480,6 +521,7 @@ export class SceneManager {
   private setNotes(on: boolean): void {
     this.machines.setGlow(on);
     this.solar.showMarks(on);
+    this.marks.group.visible = on;
     this.machines.setLayers(this.layers?.wires ?? true, this.layers?.pipes ?? true, this.layers?.sensors ?? true, on && (this.layers?.messages ?? true));
     this.watch.setNotes(on);
     this.watch.setLayers(on ? (this.layers?.cameras ?? true) : true, on && (this.layers?.coverage ?? false));
@@ -506,8 +548,8 @@ export class SceneManager {
     const row = cam.role === 'wash' ? this.layout.rows.find((r) => r.id === cam.id) : undefined;
     if (row) {
       // It rides on the glass, so it leans over together with the row.
-      const lean = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -(this.watch.tilts[row.id] ?? 0));
-      const pivot = new THREE.Vector3(row.center.x, row.height, 0);
+      const lean = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), -THREE.MathUtils.degToRad(row.turn)), -(this.watch.tilts[row.id] ?? 0));
+      const pivot = new THREE.Vector3(row.center.x, row.height, row.center.z);
       this.eye.position.sub(pivot).applyQuaternion(lean).add(pivot);
       this.eye.quaternion.premultiply(lean);
     }
@@ -527,7 +569,7 @@ export class SceneManager {
     canvas.getContext('2d')!.drawImage(domElement, 0, domElement.height - height, width, height, 0, 0, canvas.width, canvas.height);
 
     const seen: Seen[] = [];
-    const turned: Cam = { ...cam, bearing: aim.bearing, ...(row && { x: this.eye.position.x, height: this.eye.position.y }) };
+    const turned: Cam = { ...cam, bearing: aim.bearing, ...(row && { x: this.eye.position.x, z: this.eye.position.z, height: this.eye.position.y }) };
     for (const { id, name, box, at } of this.watch.subjects(Date.now())) {
       if (!sees(turned, at, this.layout, this.watch.tilts)) continue;
       const area = new THREE.Box2();
@@ -648,6 +690,7 @@ export class SceneManager {
     this.terrain.update(view);
     this.yard.update(view);
     this.solar.update(view);
+    this.free.update(view);
     this.crops.update(view);
   }
 
@@ -688,6 +731,7 @@ export class SceneManager {
 
   /** Only the selected row can be dragged, so turning the view never moves a row by accident. */
   private grabRow({ type, id }: Hit): { center: GroundPoint; height: number } | null {
+    if (this.design) return (type === 'panel' && this.design.picked[id] && this.layout.rows.find((r) => r.id === id)) || null;
     if (type !== 'panel' || this.selected.type !== 'panel' || this.selected.id !== id) return null;
     return this.layout.rows.find((r) => r.id === id) ?? null;
   }
@@ -713,6 +757,7 @@ export class SceneManager {
       const kw = this.frame?.rowKw[id];
       const row = rows.find((r) => r.id === id);
       if (!row || !panel) return row?.name ?? '';
+      if (this.design) return this.design.picked[id] ? `Row ${id}. Pull to move all chosen rows` : `Row ${id}. Press to choose it`;
       const name = `Row ${id}, panel ${panel}`;
       if (this.selected.type === 'panel' && this.selected.id === id) return `${name}. Drag to move the row`;
       if (kw === undefined) return name;

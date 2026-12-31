@@ -1,4 +1,5 @@
 import type { GroundPoint, GroundRect, PanelRow, Surroundings } from '../types/platform';
+import { toGround } from './rowShape';
 import type { SunState } from './sunPosition';
 
 /**
@@ -120,12 +121,13 @@ export function rowSkylines(around: Surroundings | undefined, rows: PanelRow[]):
   }
   if (places.size > 4000) places.clear();
   const spots = rows.map((r) => {
-    const key = `${r.center.x},${r.center.z},${r.height},${r.length}`;
+    const key = `${r.center.x},${r.center.z},${r.height},${r.length},${r.turn}`;
     let here = places.get(key);
     if (!here) {
-      here = [-0.35, 0, 0.35].map((t) =>
-        skylineAt(around, r.center.x, r.center.z + t * r.length, r.height),
-      );
+      here = [-0.35, 0, 0.35].map((t) => {
+        const at = toGround(r.center, r.turn, 0, t * r.length);
+        return skylineAt(around, at.x, at.z, r.height);
+      });
       places.set(key, here);
     }
     return here;

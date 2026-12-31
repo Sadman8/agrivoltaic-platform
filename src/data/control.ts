@@ -1,4 +1,5 @@
-import { rectArea } from '../geo/shapes';
+import { facing, toGround } from '../geo/rowShape';
+import { bedArea } from './freeAreas';
 import { siteClock, sunAt } from '../geo/sunPosition';
 import type { CropKind, CropZone, PanelRow, Running, SiteLayout } from '../types/platform';
 import type { Cam } from './cameras';
@@ -79,6 +80,10 @@ export interface Rule {
   then: Act;
 }
 
+/** Where solar power can go. */
+export type Goal = 'farm' | 'pump' | 'battery' | 'grid';
+export const GOALS: Goal[] = ['farm', 'pump', 'battery', 'grid'];
+
 export type Mode = 'normal' | 'storm' | 'harvest' | 'clean' | 'night' | 'away';
 
 export interface Limit {
@@ -108,6 +113,10 @@ export interface Controls {
   stopped: string | null;
   solarOff: boolean;
   rowsOff: string[];
+  /** Pairs of panels that are off in rows that are on, counted from 0 at the north end. */
+  partsOff: Record<string, number[]>;
+  /** No grid and no battery that works: then the inverters stop by themselves. */
+  still: boolean;
   /** Angle all turning rows are held at; null while they follow the sun. */
   hold: number | null;
   /** Rows that do something else than the rest. */
@@ -115,8 +124,11 @@ export interface Controls {
   /** Lays the panels flat when gusts above `windLimit`, in km/h, are close. */
   autoFlat: boolean;
   windLimit: number;
-  /** Who gets the solar power first. */
-  first: 'farm' | 'battery' | 'sell';
+  /** Who gets the solar power, the first one first. Nothing is left for what comes after the grid. */
+  order: Goal[];
+  farmOff: boolean;
+  gridOff: boolean;
+  batteryOff: boolean;
   /** How full the battery stays when the power is not needed badly, in percent. */
   reserve: number;
   /** Power in the battery at one moment, in kWh; null before it was ever used. */
@@ -243,11 +255,16 @@ export function newControls(layout: SiteLayout, now: string): Controls {
     stopped: null,
     solarOff: false,
     rowsOff: [],
+    partsOff: {},
+    still: false,
     hold: null,
     rowHold: {},
     autoFlat: false,
     windLimit: 60,
-    first: 'farm',
+    order: GOALS,
+    farmOff: false,
+    gridOff: false,
+    batteryOff: false,
     reserve: 20,
     charge: null,
     // Nobody knows how dusty the panels of a real field are, so only the samples start with some.
@@ -314,12 +331,12 @@ const LITRES_AN_HOUR = 10;
 const PRESSURE = 1.5;
 
 /** What goes through the pump at one moment, and through the valve of each bed, in litres a minute. */
-export function waterNow(c: Controls, { zones }: SiteLayout, now: string): { flow: number; pressure: number; beds: Record<string, number> } {
+export function waterNow(c: Controls, { zones, site }: SiteLayout, now: string): { flow: number; pressure: number; beds: Record<string, number> } {
   const beds: Record<string, number> = {};
   let pressure = 0;
   for (const z of zones) {
     if (!c.pump || !((c.pump.zones[z.id] ?? '') > now)) continue;
-    const usual = (z.strips.reduce((s, r) => s + rectArea(r), 0) * LITRES_AN_HOUR) / 60;
+    const usual = (bedArea(z, site) * LITRES_AN_HOUR) / 60;
     const t = c.troubles.find((x) => x.target === z.id && LEFT[x.kind] !== undefined);
     beds[z.id] = !t ? usual : t.kind === 'leak' ? usual * 1.6 : 0;
     pressure = Math.max(pressure, !t ? PRESSURE : t.kind === 'leak' ? 0.7 : 2.4);
@@ -375,12 +392,46 @@ export const washing = (c: Controls, rowId: string): boolean => !!c.wash?.rows.i
 /** No current comes from this row, because its cable or its fuse is broken. */
 export const dead = (c: Pick<Controls, 'troubles'>, rowId: string): boolean =>
   c.troubles.some((t) => t.target === rowId && (t.kind === 'cut' || t.kind === 'fuse'));
-export const rowOff = (c: Controls, rowId: string): boolean => c.solarOff || c.rowsOff.includes(rowId) || washing(c, rowId) || dead(c, rowId);
+export const rowOff = (c: Controls, rowId: string): boolean => c.solarOff || c.still || c.rowsOff.includes(rowId) || washing(c, rowId) || dead(c, rowId);
+
+/** Pairs of panels that are off in a row that is on. */
+export const baysOff = (c: Pick<Controls, 'partsOff'>, row: Pick<PanelRow, 'id' | 'bays'>): number[] =>
+  (c.partsOff[row.id] ?? []).filter((bay) => bay < row.bays);
+
+/** Pairs of panels that somebody switched off, not the ones that wait for the grid or for washing. */
+export const switchedOff = (c: Controls, row: Pick<PanelRow, 'id' | 'bays'>): number[] =>
+  c.solarOff || c.rowsOff.includes(row.id) ? Array.from({ length: row.bays }, (_, i) => i) : baysOff(c, row);
+
+/** After rows were cut or made shorter, the panels that were off stay off where they stand. */
+export function offAfter(c: Controls, before: SiteLayout, after: SiteLayout): Controls {
+  if (c.solarOff || (!c.rowsOff.length && !Object.keys(c.partsOff).length)) return c;
+  const same = new Set(after.rows.filter((r) => before.rows.some((o) => o.id === r.id && o.bays === r.bays)).map((r) => r.id));
+  const spot = (row: PanelRow, bay: number) => toGround(row.center, row.turn, 0, (bay - (row.bays - 1) / 2) * (row.length / row.bays));
+  const changed = before.rows.filter((r) => !same.has(r.id));
+  const dark = changed.flatMap((r) => {
+    const off = c.rowsOff.includes(r.id) ? Array.from({ length: r.bays }, (_, i) => i) : baysOff(c, r);
+    return off.map((bay) => spot(r, bay));
+  });
+  if (!dark.length) return c;
+  const known = (id: string) => !changed.some((r) => r.id === id);
+  const rowsOff = c.rowsOff.filter(known);
+  const partsOff = Object.fromEntries(Object.entries(c.partsOff).filter(([id]) => known(id)));
+  for (const row of after.rows) {
+    if (same.has(row.id)) continue;
+    const off = Array.from({ length: row.bays }, (_, i) => i).filter((bay) => {
+      const at = spot(row, bay);
+      return dark.some((p) => Math.hypot(p.x - at.x, p.z - at.z) < 0.4);
+    });
+    if (off.length >= row.bays) rowsOff.push(row.id);
+    else if (off.length) partsOff[row.id] = off;
+  }
+  return { ...c, rowsOff, partsOff };
+}
 
 /** Share of the panels that is switched on, by their size. */
 export function shareOn(c: Controls, { rows }: SiteLayout): number {
   const all = rows.reduce((s, r) => s + r.ratedKw, 0);
-  return all ? rows.reduce((s, r) => s + (rowOff(c, r.id) ? 0 : r.ratedKw), 0) / all : 0;
+  return all ? rows.reduce((s, r) => s + (rowOff(c, r.id) ? 0 : r.ratedKw * (1 - baysOff(c, r).length / r.bays)), 0) / all : 0;
 }
 
 export function runningOf(c: Controls, layout: SiteLayout, now: string): Running {
@@ -388,7 +439,10 @@ export function runningOf(c: Controls, layout: SiteLayout, now: string): Running
   const off: string[] = [];
   const dust: Running['dust'] = {};
   const washed: string[] = [];
+  const parts: Running['parts'] = {};
   for (const row of layout.rows) {
+    const some = baysOff(c, row);
+    if (some.length) parts[row.id] = some;
     const angle = turns(row) ? holdOf(c, row.id) : null;
     if (angle !== null) held[row.id] = angle;
     if (rowOff(c, row.id)) off.push(row.id);
@@ -399,7 +453,7 @@ export function runningOf(c: Controls, layout: SiteLayout, now: string): Running
   const wet = layout.rows.map((r) => r.id).filter((id) => washing(c, id));
   const lost = layout.rows.map((r) => r.id).filter((id) => dead(c, id));
   const mute = layout.sensors.map((s) => s.id).filter((id) => !c.sensorsOff.includes(id) && unheard(c, id));
-  const all = { held, off, wet, dust, washed, dead: lost, sensorsOff: c.sensorsOff, mute };
+  const all = { held, off, wet, dust, washed, dead: lost, parts, sensorsOff: c.sensorsOff, mute };
   return { ...all, key: JSON.stringify(all) };
 }
 
@@ -471,12 +525,19 @@ export const minutesText = (n: number) => `${n} ${n === 1 ? 'minute' : 'minutes'
 export const clock = (minutes: number) =>
   `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 
-export const holdText = (hold: number | null): string =>
+/** The way rows run when they all run the same way, or else null. */
+export function sameTurn(rows: PanelRow[]): number | null {
+  const turn = rows[0]?.turn ?? 0;
+  return rows.every((r) => r.turn === turn) ? turn : null;
+}
+
+/** `turn` is the way the rows run; null when they run in different ways. */
+export const holdText = (hold: number | null, turn: number | null = 0): string =>
   hold === null
     ? 'follow the sun'
     : hold === 0
       ? 'lie flat'
-      : `are held at ${Math.abs(hold)}° to the ${hold > 0 ? 'east' : 'west'}`;
+      : `are held at ${Math.abs(hold)}°${turn === null ? '' : ` to the ${facing(turn, hold)}`}`;
 
 export function rowsText(rows: string[] | undefined, layout: SiteLayout): string {
   if (!rows || rows.length >= layout.rows.length) return 'All rows';
@@ -531,3 +592,5 @@ export const MODES: Record<Mode, { label: string; does: string }> = {
   night: { label: 'Night', does: 'Panels lie flat, gate locked, lights and entry camera on, siren for animals.' },
   away: { label: 'Away', does: 'Water by soil, flat in strong wind, washing when dusty, gate locked, cameras on.' },
 };
+
+export const GOAL_NAMES: Record<Goal, string> = { farm: 'Farm', pump: 'Pump', battery: 'Battery', grid: 'Grid' };

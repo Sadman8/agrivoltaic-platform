@@ -8,7 +8,7 @@ import { clearSky } from './weather';
  * sent, and only after a person asks for real weather.
  */
 
-const SERVICE = 'https://archive-api.open-meteo.com/v1/archive';
+export const SERVICE = 'https://archive-api.open-meteo.com/v1/archive';
 const YEARS = 5;
 const DAYS = 366;
 const DAY_MS = 86_400_000;
@@ -27,7 +27,7 @@ export const nameOf = (at: LngLat) => {
 /** Weather for a place if it was fetched before. */
 export const knownClimate = (at: LngLat): Climate | undefined => climates[nameOf(at)];
 
-interface Reply {
+export interface Reply {
   daily: {
     time: string[];
     temperature_2m_mean: (number | null)[];

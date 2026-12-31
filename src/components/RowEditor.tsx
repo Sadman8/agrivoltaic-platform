@@ -1,16 +1,17 @@
+import { facing, runsText } from '../geo/rowShape';
 import { gapsBeside, ROW_LIMITS, setupOf } from '../data/panels';
-import { addRowLike, changeRow, likeThisRow, nudgeRow, removeRow } from '../data/rowEdits';
+import { addRowLike, changeRow, likeThisRow, nudgeRow, removeRow, splitRow } from '../data/rowEdits';
 import { yearlyPower } from '../data/solarYield';
 import { usePlatformStore } from '../store/usePlatformStore';
 import type { PanelRow, TelemetryFrame } from '../types/platform';
 import { Choices, quietButton, Readings, Slider, StatusLine } from './Readings';
 
-function tiltText(deg: number): string {
+function tiltText(deg: number, turn: number): string {
   if (Math.abs(deg) < 1) return 'Flat';
-  return `${Math.abs(deg).toFixed(0)}° to the ${deg > 0 ? 'east' : 'west'}`;
+  return `${Math.abs(deg).toFixed(0)}° to the ${facing(turn, deg)}`;
 }
 
-const MOVES: { label: string; dx: number; dz: number; path: string; place: string }[] = [
+export const MOVES: { label: string; dx: number; dz: number; path: string; place: string }[] = [
   { label: 'north', dx: 0, dz: -1, path: 'M6 10V2M2.5 5.5L6 2l3.5 3.5', place: 'col-start-2 row-start-1' },
   { label: 'west', dx: -1, dz: 0, path: 'M10 6H2M5.5 2.5L2 6l3.5 3.5', place: 'col-start-1 row-start-2' },
   { label: 'east', dx: 1, dz: 0, path: 'M2 6h8M6.5 2.5L10 6l-3.5 3.5', place: 'col-start-3 row-start-2' },
@@ -50,8 +51,8 @@ function Place({ row }: { row: PanelRow }) {
           ))}
         </div>
         <div className="min-w-0 text-sm">
-          {gap('Next row west', west)}
-          {gap('Next row east', east)}
+          {gap(`Next row ${facing(row.turn, -1)}`, west)}
+          {gap(`Next row ${facing(row.turn, 1)}`, east)}
         </div>
       </div>
       <p className="mt-1.5 text-sm text-slate">You can also drag the row in the field or on the map.</p>
@@ -80,7 +81,7 @@ export function RowEditor({ row, frame }: { row: PanelRow; frame: TelemetryFrame
         rows={[
           ['Power now', `${(frame.rowKw[id] ?? 0).toFixed(1)} of ${row.ratedKw.toFixed(1)} kW`],
           ['Power in a year', `about ${Math.round(kwh / 100) / 10} MWh`],
-          ['Tilt now', tiltText(now)],
+          ['Tilt now', tiltText(now, row.turn)],
         ]}
       />
 
@@ -121,7 +122,7 @@ export function RowEditor({ row, frame }: { row: PanelRow; frame: TelemetryFrame
           <div className="mt-2">
             <Slider
               label="Fixed at"
-              text={tiltText(tilt)}
+              text={tiltText(tilt, row.turn)}
               value={tilt}
               min={ROW_LIMITS.tilt[0]}
               max={ROW_LIMITS.tilt[1]}
@@ -131,6 +132,7 @@ export function RowEditor({ row, frame }: { row: PanelRow; frame: TelemetryFrame
           </div>
         )}
       </div>
+      <Slider label="Direction" text={runsText(row.turn)} value={row.turn} min={-85} max={90} step={5} onChange={(v) => changeRow(id, { turn: v || undefined })} />
       <Place row={row} />
       <p role="status" className="font-medium text-alert empty:hidden">
         {problem}
@@ -146,6 +148,11 @@ export function RowEditor({ row, frame }: { row: PanelRow; frame: TelemetryFrame
         <button type="button" onClick={() => likeThisRow(id)} className={quietButton}>
           Give all rows this height and tilt
         </button>
+        {bays > 6 && (
+          <button type="button" onClick={() => splitRow(id)} className={quietButton}>
+            Split in two
+          </button>
+        )}
       </div>
     </>
   );

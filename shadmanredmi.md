@@ -14,6 +14,12 @@ It starts with two made-up sample fields, one in Spain and one in Tetulia, Bangl
 
 ## What is new
 
+- **Design tool:** draw an area on the field, then add panels there, take some out, turn them off, or keep the place free for a path, a pond, trees or a house. Move whole groups, turn rows to any direction, cut them into small blocks, and see the numbers before and after. See [Design the solar field](#design-the-solar-field).
+- **Control on the wiring drawing** (test mode): switches for every part, many rows at once, a battery, and the order in which the farm, the pump, the battery and the grid get the power.
+- **Four new report parts:** ten years of real weather, one area, before and after, and design and wiring.
+
+Added before that:
+
 - **See everything work in 3D** (test mode): every sensor with its cable and a look inside it, the electric current in the wires, the water in the pipes, and the messages the sensors send.
 - **Cameras:** the best places for them, a drawn picture from each one by day and night, and a security watch.
 - **Wiring plan:** power, volts and amps in every cable, and the water plan next to it.
@@ -182,11 +188,11 @@ The page has eleven parts:
 | --- | --- |
 | Overview | The main switches, the warnings, the weather, and six **modes** that set everything with one press: Normal, Storm, Harvest day, Cleaning day, Night, Away |
 | Sensors | Turn each sensor or all of them on and off, **pull data now**, choose how often they send, see a day, a week or a month as a line, download it for Excel, and set your own lowest and highest value |
-| Solar | Turn the solar off and on, for the whole field or for single rows. Tilt a row or a group by itself. Choose who gets the power first: the farm, the battery or the grid |
+| Solar | Turn the solar off and on, for the whole field or for single rows. Tilt a row or a group by itself. Put the farm, the pump, the battery and the grid in order: who gets the power first |
 | Watering | Start and stop the pump, water one crop through its own **valve**, set watering times, or let the app water when the soil gets too dry |
 | Cleaning | Wash all rows or some of them, on set days or when dust costs too much. A row is off while it is washed |
 | Cameras | The picture of every camera, the security watch, and where the cameras stand |
-| Wiring | Where the current and the water go, with the numbers |
+| Wiring | Where the current and the water go, with the numbers, and switches on the drawing |
 | Problems | What is broken or blocked, how the app knows, and how to repair it. Also the place to try a problem |
 | Lights and gate | Lights, cameras on and off, the gate, the siren and the PIN lock |
 | Own rules | "If the wind is above 60 km/h, then lay the panels flat". Up to 12 rules |
@@ -224,6 +230,15 @@ The current, the sun and the weather follow the time you set in the 3D view. The
 ### Wiring plan
 
 The plan shows the power (kW), volts and amps of every cable, from the rows to the inverters, the pump, the battery and the grid, and the water below it. Press a part to read more, and to see it in the field. **All numbers are estimates from usual sizes**: 650 V from the rows and 400 V behind the inverters. It is not a plan to build from. An electrician must make and check the real one.
+
+You can control the field on the drawing (in test mode):
+
+- **Switches** on the inverters, the battery, the farm, the pump and the grid.
+- **Many rows at once:** press rows, or pull over several, then turn them on or off, tilt or wash them together.
+- **Battery:** choose a size and see how full it gets through the day. The app counts on 80% of the size, and on filling or emptying at half its size in an hour: 50 kW for 100 kWh.
+- **Order:** who gets the solar power first. Whatever stands below the grid gets none, because the grid takes all that is left.
+
+Without the grid and without a battery the inverters have nothing to follow, so the solar waits. This is how most real inverters work too.
 
 ### Problems you can try
 
@@ -316,11 +331,15 @@ The button at the top switches every page, the warnings, the reports, the custom
 
 ## Reports
 
-**Reports** has six parts: Overview, Power, Crops, Seasons, Money and Problems. "Print or save as PDF" puts all six in one file, on white paper.
+**Reports** has ten parts: Overview, Power, Crops, Seasons, Money, Ten years, One area, Before and after, Design and wiring, and Problems. "Print or save as PDF" puts them in one file, on white paper. Ten years and One area are left out until you have fetched the weather or chosen an area.
 
 - *Power* shows each month and each row, and what dirt and faults cost.
 - *Seasons* shows the power for each hour of the day in each month.
 - *Money* adds up 25 years, and shows how much a price that is 20% lower or higher would change. Example prices are marked as examples until you type your own.
+- *Ten years* shows what your design would have made in each of the last ten full years: the best year, the worst, and an amount that 9 of the 10 years reach. The weather comes from Open-Meteo after you press the button. The sun is from a weather model, not from a meter on your land.
+- *One area* is about the area you chose in the Design tool: its panels, its power, its crops, and the field with and without it.
+- *Before and after* puts an older design next to the one of now: the first layout, the design when you opened the field, or one you saved under Compare.
+- *Design and wiring* has the plan with row numbers, the wiring drawing, all cables with length and current, the cameras and the parts list. It is a plan to talk about, not one to build from.
 - *Problems* lists every warning and what to do about it.
 
 The sentences at the top are written by fixed rules from the numbers, not by an AI.
@@ -385,13 +404,27 @@ Start with the login: the other three need it. The plan, the database and a firs
 - Try it on one real field for a whole season and compare the numbers.
 - Keep each customer's place, photos and history private.
 
+## Design the solar field
+
+Open **Design** at the right. It works in 3D and on the 2D map.
+
+1. **Choose panels.** Draw a box or any shape, press single rows, or take all rows. The chosen panels turn gold.
+2. **Panels:** the plus finds the best free place for one more row, the minus takes the tightest row out. Or fill the whole area, with the distance and direction you like. Here you also set the height and tilt of all chosen rows.
+3. **Move:** pull the group over the field, use the arrows, or turn it. Green fits, red does not, and the app says why. You can copy the group, cut rows at the edge of the area, or split them into small blocks. Each cut takes one pair of panels away.
+4. **On, off:** turn the panels of the area off and see the lost power. This is test mode. On a real field, each group that can be turned off alone needs its own switch, and panels that are off still carry a dangerous voltage in daylight.
+5. **Keep free:** make the area a path, a pond, trees, a house, or open ground for crops. The panels there are taken out. The shade of trees and houses that you draw is not counted.
+
+**Before and after** at the bottom compares power, light, harvest and money with the design you started from. Undo works for every step.
+
 ## Change the solar panels
 
 Click a solar panel, in 3D or on the map, and choose **Whole row**. Then you can
 
 - set its **height**, from 2.5 to 5 m;
 - set its **length**, from about 9 to 49 m;
-- let it **follow the sun**, or fix its tilt anywhere up to 55° to the east or west;
+- let it **follow the sun**, or fix its tilt anywhere up to 55° to either side;
+- turn it to any **direction**;
+- **split** it in two;
 - **move** it with the arrow buttons, half a metre at a time, or drag it with the mouse or a finger;
 - **add** a row like it, or **remove** it;
 - give all rows the same height and tilt.
@@ -402,7 +435,7 @@ Power, shade, light and growth are worked out again at once. A row cannot stand 
 
 ## Planning tools
 
-The other buttons at the right open these. Best layout, Compare and the reports also show the land score, explained below.
+Most of the other buttons at the right open these. Best layout, Compare and the reports also show the land score, explained below.
 
 - **Best layout** tries up to 84 layouts, with rows 5.5 to 12 m apart and 2.5 to 5 m high, and suggests one. Say whether power or harvest matters more, how high your machines need the panels, and whether every crop must get enough light. If no layout suits every crop, it looks at the ones that suit the most. Each dot in the chart is one layout; click a dot to choose it. A taller layout is only suggested when the harvest gains from it, because tall posts cost more.
 - **Money** adds up a year: power sold, harvest sold, costs, and how long the panels take to pay for themselves. It starts with example prices in Bangladeshi taka (BDT), written in lakh and crore. The power price follows the 2026 contracts for large solar plants in Bangladesh; the building costs and most crop prices are rough guesses, so type your own. You can also change the currency; that changes only the name, not the numbers.
@@ -438,7 +471,7 @@ The easy way is the [Earth map](#earth-map). To type in the place instead, also 
 | Crops | 1 to 6, from lettuce, strawberries, broccoli, potatoes, spinach, climbing beans, rice, tomatoes, eggplant, onions, garlic, ginger and turmeric |
 | When to plant them | "Best day" lets the app choose; or pick the 1st or 15th of any month |
 
-**To draw the shape**, choose "Draw it on the map", find your field and click its corners one after the other. Drag a corner to move it. The app fits the rows and beds inside. Rows always run from north to south, and a track crosses the middle from west to east. A drawn field can have 3 to 40 corners and be 0.25 to 2.5 hectares, at most 240 m wide and 200 m from north to south. For a bigger farm, draw one part of it.
+**To draw the shape**, choose "Draw it on the map", find your field and click its corners one after the other. Drag a corner to move it. The app fits the rows and beds inside. The first rows run from north to south; you can turn them later. A track crosses the middle from west to east. A drawn field can have 3 to 40 corners and be 0.25 to 2.5 hectares, at most 240 m wide and 200 m from north to south. For a bigger farm, draw one part of it.
 
 Under each crop the form says when it will be ready and whether it gets enough light and warmth at that place. If not, it suggests another planting day or how far apart the rows should be.
 
@@ -453,7 +486,7 @@ Fields, designs, prices, offers, your logo, customers, the work list, floors you
 - **The Earth map and the real surroundings** from OpenFreeMap. Their server can see which area you look at and where your field is, to about 2 km. The surroundings load by themselves when you open a field, except the Vega demo field; switch them off under Layers. The heights, borders, floods, power lines, soil and storms are part of the app.
 - **Satellite photos** from Esri, only with your own key.
 - **Street map pictures** from OpenStreetMap, for the street map in 2D and for drawing a field. Their server can see which area you look at.
-- **Real past weather** from Open-Meteo, as described above.
+- **Real past weather** from Open-Meteo, as described above. The Ten years report asks the same service, also with the place rounded to about 1 km, and only when you press its button.
 - **The forecast** for the control panel and the pest watch, also from Open-Meteo. It too sends only the place, rounded to about 1 km. After the first time the app renews it by itself.
 
 ## How the whole thing works
@@ -654,10 +687,14 @@ src/
 │   ├── controlDo.ts          Carries out commands, watering times, washing, rules and modes
 │   ├── controlKeep.ts        Keeps the control panel in the browser
 │   ├── sensors.ts            All sensors, their history and the file for Excel
-│   ├── powerFlow.ts          Where the solar power goes: farm, battery or grid
+│   ├── powerFlow.ts          Where the solar power goes: farm, pump, battery or grid
 │   ├── pin.ts                The PIN lock
 │   ├── equipment.ts          Where the machines, cables, pipes and meters are
 │   ├── wiring.ts             Power, volts and amps in every cable
+│   ├── areaTools.ts          Choosing, filling, moving, copying and cutting panels
+│   ├── freeAreas.ts          Paths, ponds, trees and houses in the field
+│   ├── designNumbers.ts      The numbers that two designs are compared by
+│   ├── tenYears.ts           Power with the weather of each of the last ten years
 │   ├── cameras.ts            Best places for cameras, and what each one sees
 │   ├── watch.ts              Visitors, the work, and which camera turns to it
 │   ├── trouble.ts            Things that go wrong, how they are found and repaired
@@ -681,12 +718,14 @@ src/
 │   └── weather.ts            Sunlight, clouds, temperature, humidity
 ├── store/
 │   ├── usePlatformStore.ts   Shared state for the whole app
+│   ├── useDesignStore.ts     State of the Design tool
 │   ├── useKept.ts            Keeps small things in the browser: offers, work, water
 │   ├── useInstall.ts         Installing the app on a phone
 │   └── useControlStore.ts    State of the control panel and the forecast
 ├── geo/
 │   ├── projection.ts         Longitude/latitude to metres and back
 │   ├── shapes.ts             Sums with outlines: area, inside or outside
+│   ├── rowShape.ts           Where a turned row stands
 │   ├── fence.ts              The fence and its gates
 │   ├── sunPosition.ts        Sun position and the field's local time
 │   ├── skyline.ts            Shade of buildings

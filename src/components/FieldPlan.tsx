@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { FREE_COLORS } from '../data/freeAreas';
 import { COLORS } from '../maps/layerSync';
 import type { GroundPoint, GroundRect, SiteLayout } from '../types/platform';
 
@@ -52,13 +53,17 @@ export function FieldPlan(props: {
       {layout.zones.flatMap((z) =>
         z.strips.map((s, i) => <rect key={`${z.id}-${i}`} {...rect(s)} fill={z.color} />),
       )}
-      {layout.rows.map(({ id, center, length }) => (
+      {layout.site.free?.map((f) => (
+        <polygon key={f.id} points={f.shape.map((p) => `${p.x},${p.z}`).join(' ')} fill={FREE_COLORS[f.kind]} fillOpacity={f.kind === 'open' ? 0.35 : 0.95} stroke="#fff" strokeWidth="0.4" />
+      ))}
+      {layout.rows.map(({ id, center, length, turn }) => (
         <g key={id}>
           <rect
             x={center.x - width / 2}
             y={center.z - length / 2}
             width={width}
             height={length}
+            transform={turn ? `rotate(${turn} ${center.x} ${center.z})` : undefined}
             fill={COLORS.panel}
             opacity="0.85"
           />

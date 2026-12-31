@@ -1,3 +1,4 @@
+import { toGround, toRowAxes } from '../../geo/rowShape';
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { CAM_REACH, CAM_VIEW, CELL, camOn, camsOf, coverage, mainGate, type Cam } from '../../data/cameras';
@@ -6,7 +7,7 @@ import { panelSpot } from '../../data/equipment';
 import { KINDS, sortOf, STOPS_BEFORE, troubleSpot, washerAt, washHit, type Trouble } from '../../data/trouble';
 import { aimsAt, TALL, walkersAt, WALK_NAMES, type Aim } from '../../data/watch';
 import { say } from '../../i18n/language';
-import type { SiteLayout } from '../../types/platform';
+import type { PanelRow, SiteLayout } from '../../types/platform';
 import { discard, Lamp, made, metal, Shape } from '../kit';
 import { branch, figureOf, ladder, person, type Figure } from './figures';
 
@@ -330,8 +331,10 @@ export class WatchBuilder {
     if (!row) return false;
     const held = !!c.wash?.held;
     const block = c.wash?.held ? c.troubles.find((x) => x.id === c.wash!.held!.by) : washHit(c)?.trouble;
-    const wall = block?.target === row.id ? (troubleSpot(block, this.layout)?.z ?? Infinity) - STOPS_BEFORE : Infinity;
-    this.washer.position.set(row.center.x, row.height, Math.min(wall, row.center.z + (at.share - 0.5) * (row.length - 1)));
+    const wall = block?.target === row.id ? alongOf(row, troubleSpot(block, this.layout)) - STOPS_BEFORE : Infinity;
+    const spot = toGround(row.center, row.turn, 0, Math.min(wall, (at.share - 0.5) * (row.length - 1)));
+    this.washer.position.set(spot.x, row.height, spot.z);
+    this.washer.rotation.y = -THREE.MathUtils.degToRad(row.turn);
     this.tilting.rotation.z = -(this.angles[row.id] ?? 0);
     this.drops.visible = !held;
     const blink = Math.floor(now / 350) % 2 === 0;
@@ -403,6 +406,9 @@ export class WatchBuilder {
     if (spot) {
       const row = this.layout.rows.find((r) => r.id === t.target);
       const half = this.layout.tracker.width / 2;
+      // First around, then over: a branch leans together with its row.
+      root.rotation.order = 'YXZ';
+      if (row && sortOf(t) === 'wash') root.rotation.y = -THREE.MathUtils.degToRad(row.turn);
       root.position.set(spot.x, spot.y, spot.z);
       switch (t.kind) {
         case 'branch': {
@@ -423,7 +429,8 @@ export class WatchBuilder {
         }
         case 'person':
           figure = person('#d98a1f', true);
-          root.position.set(spot.x + half * 0.92, 0, spot.z);
+          root.position.y = 0;
+          figure.body.position.x = half * 0.92;
           root.add(figure.body);
           high = 2.2;
           break;
@@ -479,6 +486,8 @@ export class WatchBuilder {
     }
   }
 }
+
+const alongOf = (row: PanelRow, at: { x: number; z: number } | null): number => (at ? toRowAxes(row.center, row.turn, at.x, at.z).v : Infinity);
 
 /** The piece of ground in front of a camera, fading with the distance. */
 function sector(): THREE.BufferGeometry {

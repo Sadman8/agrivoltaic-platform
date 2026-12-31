@@ -57,7 +57,7 @@ export function fieldProblem(spec: FieldSpec): string | null {
   const panels = drawnStrips(spec.shape, spec.rowSpacing).panels;
   if (panels.length < spec.crops.length) {
     return panels.length < 2
-      ? 'There is no room for panel rows in this shape. Rows run from north to south and need about 12 m.'
+      ? 'There is no room for panel rows in this shape. A row needs a straight piece of about 12 m from north to south.'
       : `There is room for ${panels.length} ${panels.length === 1 ? 'crop' : 'crops'} in this shape. Remove a crop or set the rows closer.`;
   }
   return null;

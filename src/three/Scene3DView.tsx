@@ -1,3 +1,4 @@
+import { designView, drawEnds, drawMoves, drawStarts, dropGroup, pickRow, pullTo, useDesignStore } from '../store/useDesignStore';
 import { useEffect, useRef, useState } from 'react';
 import { controlsNow, setupOf, useControlStore } from '../store/useControlStore';
 import { isPage, usePlatformStore } from '../store/usePlatformStore';
@@ -36,6 +37,11 @@ export function Scene3DView() {
         store.getState().layout,
         assets,
         (hit) => {
+          if (store.getState().tool === 'design') {
+            // The design tool stays open; there a press chooses rows.
+            if (hit?.type === 'panel') pickRow(hit.id);
+            return;
+          }
           if (hit) {
             store.getState().selectEntity(hit.type, hit.id, hit.panel);
             // Small things are easier to understand from close by.
@@ -43,7 +49,7 @@ export function Scene3DView() {
           }
           else store.getState().clearSelection();
         },
-        dragRow,
+        { row: dragRow, group: pullTo, drop: dropGroup, line: { start: drawStarts, move: drawMoves, end: drawEnds } },
         () => store.getState().setWalking(false),
       );
       const view = scene;
@@ -62,11 +68,15 @@ export function Scene3DView() {
         if (now.controls !== before.controls && store.getState().revision === s.revision) control();
       });
 
+      const design = () => view.setDesign(designView(useDesignStore.getState(), store.getState().tool === 'design', store.getState().layout));
+      design();
+      const undrawn = useDesignStore.subscribe(design);
       const unseen = store.subscribe((now, before) => {
         // A different field gets a new scene; this one is about to go.
         if (now.revision !== s.revision) return;
         view.setSteadySky(now.playing && now.timeline === 'season');
         if (now.layout !== before.layout) view.setLayout(now.layout);
+        if (now.layout !== before.layout || now.tool !== before.tool) design();
         if (now.running !== before.running) view.setRunning(now.running);
         if (now.activeDateTime !== before.activeDateTime) view.setTime(now.activeDateTime);
         if (now.layers !== before.layers) view.setLayers(now.layers);
@@ -87,6 +97,7 @@ export function Scene3DView() {
       });
       unsubscribe = () => {
         unseen();
+        undrawn();
         unsaid();
       };
 

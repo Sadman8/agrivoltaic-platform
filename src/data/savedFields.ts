@@ -5,13 +5,15 @@ import type {
   Design,
   FieldSettings,
   FieldSpec,
+  FreeArea,
   Prices,
   RowSetup,
   SavedDesign,
 } from '../types/platform';
 import { CROP_KINDS, CROPS } from './crops';
 import { LIMITS } from './limits';
-import { ROW_LIMITS } from './panels';
+import { FREE_KINDS, MOST_FREE } from './freeAreas';
+import { MOST_ROWS, ROW_LIMITS } from './panels';
 import { isPanel } from './panelTypes';
 import { EXAMPLE_PRICES, isTaka } from './results';
 import { DEMO_ID, SAMPLES } from './siteApi';
@@ -78,13 +80,14 @@ function isRow(value: unknown): value is RowSetup {
     within(ROW_LIMITS.height, value.height) &&
     within(ROW_LIMITS.bays, value.bays) &&
     Number.isInteger(value.bays) &&
-    (value.tilt === 'sun' || within(ROW_LIMITS.tilt, value.tilt))
+    (value.tilt === 'sun' || within(ROW_LIMITS.tilt, value.tilt)) &&
+    (value.turn === undefined || within([-90, 90], value.turn))
   );
 }
 
 const rowList = (value: unknown): value is RowSetup[] =>
   Array.isArray(value) &&
-  value.length <= 200 &&
+  value.length <= MOST_ROWS &&
   value.every(isRow) &&
   new Set(value.map((r) => r.id)).size === value.length;
 
@@ -101,7 +104,13 @@ const isDesign = (v: unknown): v is Design =>
   (v.rows === undefined || rowList(v.rows)) &&
   (v.plantingDays === undefined || plantingDays(v.plantingDays)) &&
   (v.laterCrops === undefined || laterCrops(v.laterCrops)) &&
-  (v.panel === undefined || isPanel(v.panel));
+  (v.panel === undefined || isPanel(v.panel)) &&
+  (v.free === undefined || freeList(v.free));
+
+const freeList = (v: unknown): v is FreeArea[] =>
+  Array.isArray(v) &&
+  v.length <= MOST_FREE &&
+  v.every((f) => isObject(f) && typeof f.id === 'string' && FREE_KINDS.includes(f.kind as FreeArea['kind']) && f.shape !== undefined && isShape(f.shape));
 
 const isShape = (value: unknown): boolean =>
   value === undefined ||
@@ -134,9 +143,9 @@ function isFieldSpec(value: unknown): value is FieldSpec {
 /** A field that came from somewhere else, under a new id. Only the parts the app knows are taken over. */
 export function fieldFrom(value: unknown, id: string): FieldSpec | null {
   if (!isObject(value)) return null;
-  const { name, lat, lng, timeZone, rowsPerSide, rowSpacing, panelHeight, crops, shape, rows, plantingDays, laterCrops, panel } = value;
+  const { name, lat, lng, timeZone, rowsPerSide, rowSpacing, panelHeight, crops, shape, rows, plantingDays, laterCrops, panel, free } = value;
   const field = {
-    id, lat, lng, timeZone, rowsPerSide, rowSpacing, panelHeight, crops, shape, rows, plantingDays, laterCrops, panel,
+    id, lat, lng, timeZone, rowsPerSide, rowSpacing, panelHeight, crops, shape, rows, plantingDays, laterCrops, panel, free,
     name: typeof name === 'string' ? name.trim().slice(0, 60) : name,
   };
   return isFieldSpec(field) && field.name ? field : null;

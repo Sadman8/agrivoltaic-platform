@@ -1,3 +1,5 @@
+import { drawStops, ghostAway, useDesignStore } from '../store/useDesignStore';
+import { DesignTool } from './DesignTool';
 import { X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect } from 'react';
 import { isPage, usePlatformStore } from '../store/usePlatformStore';
@@ -20,6 +22,7 @@ import { Work } from './Work';
 const Earth = lazy(() => import('./Earth'));
 
 const PANELS = {
+  design: { title: 'Design', Tool: DesignTool },
   layout: { title: 'Best layout', Tool: LayoutTool },
   crops: { title: 'Best crops', Tool: CropsTool },
   money: { title: 'Money', Tool: MoneyTool },
@@ -36,7 +39,12 @@ export function ToolPanel() {
   useEffect(() => {
     if (!tool || isPage(tool)) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close();
+      if (e.key !== 'Escape') return;
+      // First what was begun in the field, then the panel.
+      const { drawing, ghost } = useDesignStore.getState();
+      if (tool === 'design' && ghost) ghostAway();
+      else if (tool === 'design' && drawing) drawStops();
+      else close();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -63,7 +71,7 @@ export function ToolPanel() {
   return (
     <aside
       aria-label={title}
-      className="fixed inset-x-2 bottom-2 z-10 max-h-[72dvh] overflow-y-auto rounded-md border border-edge bg-paper shadow-panel md:absolute md:inset-x-auto md:top-3 md:right-26 md:bottom-auto md:z-auto md:max-h-[calc(100%-1.5rem)] md:w-[25rem]"
+      className={`fixed inset-x-2 bottom-2 z-10 ${tool === 'design' ? 'max-h-[46dvh]' : 'max-h-[72dvh]'} overflow-y-auto rounded-md border border-edge bg-paper shadow-panel md:absolute md:inset-x-auto md:top-3 md:right-26 md:bottom-auto md:z-auto md:max-h-[calc(100%-1.5rem)] md:w-[25rem]`}
     >
       <header className="flex items-start justify-between gap-3 border-b border-line px-4 py-2.5">
         <h2 className="mt-1 text-base leading-snug font-semibold">{title}</h2>

@@ -120,6 +120,8 @@ export interface SiteInfo {
   climate?: Climate;
   /** Left out while the app makes up its own countryside. */
   around?: Surroundings;
+  /** Places without panels; left out when there are none. */
+  free?: FreeArea[];
 }
 
 /** What all panel rows share, and the usual spacing and height. All lengths in metres. */
@@ -163,6 +165,18 @@ export interface RowSetup {
   /** Length, counted in bays of two panels. */
   bays: number;
   tilt: Tilt;
+  /** Degrees that the row is turned clockwise from north to south; left out for none. */
+  turn?: number;
+}
+
+/** What stands or lies in a place without panels. On `open` ground crops still grow. */
+export type FreeKind = 'open' | 'path' | 'pond' | 'tree' | 'house';
+
+/** A place in the field where no panels may stand. */
+export interface FreeArea {
+  id: string;
+  kind: FreeKind;
+  shape: GroundPoint[];
 }
 
 export interface PanelRow {
@@ -171,9 +185,11 @@ export interface PanelRow {
   center: GroundPoint;
   height: number;
   bays: number;
-  /** Length from north to south, in metres. */
+  /** Length from end to end, in metres. */
   length: number;
   tilt: Tilt;
+  /** Degrees that the row is turned clockwise from north to south. */
+  turn: number;
   moduleCount: number;
   ratedKw: number;
   /** Share of expected output the row really delivers (1 = as designed). */
@@ -259,9 +275,11 @@ export interface Design {
   laterCrops?: CropKind[][];
   /** Which panels; left out for the usual ones. */
   panel?: PanelChoice;
+  /** Places without panels. */
+  free?: FreeArea[];
 }
 
-export type WholeDesign = Required<Omit<Design, 'panel'>> & Pick<Design, 'panel'>;
+export type WholeDesign = Required<Omit<Design, 'panel' | 'free'>> & Pick<Design, 'panel' | 'free'>;
 
 /** What a person fills in to add a field. `buildField` turns it into a `SiteLayout`. */
 export interface FieldSpec extends Design {
@@ -335,6 +353,8 @@ export interface Running {
   washed: string[];
   /** Rows whose cable or fuse is broken. */
   dead: string[];
+  /** Pairs of panels that are off in rows that are on, counted from 0 at the north end. */
+  parts: Record<string, number[]>;
   sensorsOff: string[];
   /** Sensors that are on, but broken. */
   mute: string[];

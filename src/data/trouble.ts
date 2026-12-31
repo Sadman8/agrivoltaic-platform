@@ -1,3 +1,4 @@
+import { toGround } from '../geo/rowShape';
 import { siteClock, sunAt } from '../geo/sunPosition';
 import type { SiteLayout } from '../types/platform';
 import { camFor, type Cam } from './cameras';
@@ -149,10 +150,12 @@ export function sightOf(t: Pick<Trouble, 'kind' | 'target' | 'spot'>, layout: Si
   const spot = troubleSpot(t, layout);
   if (!spot) return null;
   const half = layout.tracker.width / 2;
+  const turn = layout.rows.find((r) => r.id === t.target)?.turn ?? 0;
+  const beside = (u: number) => toGround(spot, turn, u, 0);
   switch (t.kind) {
     // A person stands on the east side of the row, a ladder leans on its west side.
-    case 'person': return { x: spot.x + half * 0.92, y: 0.95, z: spot.z, around: 2.2 };
-    case 'tool': return { x: spot.x - half - 0.45, y: 1.3, z: spot.z, around: 3.6 };
+    case 'person': return { ...beside(half * 0.92), y: 0.95, around: 2.2 };
+    case 'tool': return { ...beside(-half - 0.45), y: 1.3, around: 3.6 };
     case 'branch': return { ...spot, y: spot.y + ON_GLASS, around: 1.9 };
     default: return { ...spot, y: Math.max(0.6, spot.y), around: 1.7 };
   }
@@ -168,7 +171,8 @@ export function watcherOf(t: Pick<Trouble, 'kind' | 'target' | 'spot'>, c: Contr
   const sight = sightOf(t, layout);
   if (sight && t.kind === 'branch') {
     // Nobody sees the top of the glass from the ground, so the machine has its own camera on a mast.
-    return { id: t.target, name: 'Camera on the washing machine', role: 'wash', x: sight.x, z: sight.z - STOPS_BEFORE - 0.75, height: sight.y + 1.05, bearing: 180 };
+    const { turn = 0 } = layout.rows.find((r) => r.id === t.target) ?? {};
+    return { id: t.target, name: 'Camera on the washing machine', role: 'wash', ...toGround(sight, turn, 0, -STOPS_BEFORE - 0.75), height: sight.y + 1.05, bearing: (180 + turn + 360) % 360 };
   }
   // What is on the glass is hidden as soon as the row turns away, so only a camera that always sees it counts.
   return sight && camFor(sight, c, layout, true);
@@ -218,7 +222,7 @@ export function findingOf(t: Trouble, c: Controls, layout: SiteLayout, now: stri
     case 'wire': {
       const { date, minutes } = siteClock(now, layout.site.timeZone);
       const day = sunAt(now, layout.site.origin).direction.y > 0.05 && !!date && minutes >= 0;
-      const meter = c.solarOff || c.rowsOff.includes(t.target)
+      const meter = c.solarOff || c.still || c.rowsOff.includes(t.target)
         ? { by: 'Power meter', says: 'This row is turned off, so it cannot tell', agrees: null }
         : !works(OWN_SENSORS.power) ? { by: 'Power meter', says: 'It is off', agrees: null }
           : day ? { by: 'Power meter', says: 'This row makes nothing while others work', agrees: true }

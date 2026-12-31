@@ -1,10 +1,10 @@
+import { BATTERY_PACE } from './ownPower';
 import type { SiteLayout } from '../types/platform';
 import { runningOf, waterNow, type Controls } from './control';
 import { equipmentOf, lengthOf } from './equipment';
 import { IN_A_STRING, invertersFor } from './parts';
-import { flowAt, roomOf, type Flow, type PowerSetup } from './powerFlow';
+import { flowAt, pumpKw, roomOf, type Flow, type PowerSetup } from './powerFlow';
 import { frameAt } from './telemetrySocket';
-import { PUMP_GIVES } from './water';
 
 /** The electric plan of a field in numbers. All of it is an estimate, made from usual sizes. */
 
@@ -55,9 +55,6 @@ const wire = (kw: number, volts: number, mostKw: number, metres: number, phases 
   kw, volts, amps: (Math.abs(kw) * 1000) / volts / phases, most: (mostKw * 1000) / volts / phases, metres,
 });
 
-/** Power the pump needs for this much water, in kW. */
-export const pumpKw = (litres: number, lift: number): number => ((litres / 60) * lift * 9.81) / 1000 / PUMP_GIVES;
-
 /** What goes through every cable at `iso`, while the pump and the switches are as they are now. */
 export function wiringOf(iso: string, now: string, c: Controls, layout: SiteLayout, setup: PowerSetup, kept: number): Wiring {
   const { rowKw } = frameAt(iso, layout, 0, runningOf(c, layout, iso));
@@ -73,9 +70,9 @@ export function wiringOf(iso: string, now: string, c: Controls, layout: SiteLayo
     inverters: invertersFor(all),
     flow,
     room: roomOf(setup),
-    battery: wire(flow.battery, VOLTS.battery, setup.use.battery / 2, lengthOf(places.toBattery), 1),
-    farm: wire(flow.toFarm + flow.fromGrid + Math.max(0, -flow.battery), VOLTS.grid, Math.max(5, flow.need * 2), lengthOf(places.toPump)),
-    pump: wire(pumpKw(water.flow, setup.pump.lift), VOLTS.grid, pumpKw(open.flow, setup.pump.lift), lengthOf(places.toPump)),
+    battery: wire(flow.battery, VOLTS.battery, setup.use.battery * BATTERY_PACE, lengthOf(places.toBattery), 1),
+    farm: wire(flow.farm, VOLTS.grid, Math.max(5, flow.farmNeed * 2), lengthOf(places.toPump)),
+    pump: wire(flow.pump, VOLTS.grid, pumpKw(open.flow, setup.pump.lift), lengthOf(places.toPump)),
     grid: wire(flow.toGrid - flow.fromGrid, VOLTS.grid, all, lengthOf(places.toGrid)),
     water,
   };

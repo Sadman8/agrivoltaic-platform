@@ -1,5 +1,5 @@
 import { equipmentOf } from '../data/equipment';
-import { panelOffset } from '../data/panelHealth';
+import { panelPlace } from '../data/panelHealth';
 import type { DailyLight } from '../geo/shadeModel';
 import { rectArea } from '../geo/shapes';
 import type {
@@ -218,8 +218,7 @@ export function locateEntity(
     const row = layout.rows.find((r) => r.id === id);
     if (!row) return null;
     if (!panel) return { ...row.center, y: 2, span: 27 };
-    const { dx, dz } = panelOffset(row, Math.min(panel, row.moduleCount), layout.tracker.width);
-    return { x: row.center.x + dx, z: row.center.z + dz, y: row.height, span: 9 };
+    return { ...panelPlace(row, Math.min(panel, row.moduleCount), layout.tracker.width), y: row.height, span: 9 };
   }
   if (type === 'crop_zone') {
     const zone = layout.zones.find((z) => z.id === id);

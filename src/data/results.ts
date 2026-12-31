@@ -1,4 +1,4 @@
-import { rectArea } from '../geo/shapes';
+import { bedArea } from './freeAreas';
 import type { CropKind, CropZone, Prices, SiteLayout } from '../types/platform';
 import { openSpot, spotOf } from './cropLight';
 import {
@@ -70,7 +70,7 @@ function mostPower(layout: SiteLayout): number {
   const key = JSON.stringify([origin, climate?.key, around?.key, outline, beds, layout.tracker.panel]);
   let kwh = solarOnly.get(key);
   if (kwh === undefined) {
-    const rows = evenRows(layout, closestTried(layout), ROW_LIMITS.height[0]).map((r) =>
+    const rows = evenRows({ ...layout, site: { ...layout.site, free: undefined } }, closestTried(layout), ROW_LIMITS.height[0]).map((r) =>
       toRow(r, usualHealth(layout.site.id, r.id), layout.tracker),
     );
     kwh = yearlyPower({ ...layout, rows }).total;
@@ -91,7 +91,7 @@ export function resultsOf(layout: SiteLayout): Results {
     const spot = spotOf(layout, beds);
     const open = openSpot(spot);
     const turns = turnsOf(beds);
-    const area = beds.strips.reduce((sum, s) => sum + rectArea(s), 0);
+    const area = bedArea(beds, layout.site);
     // Without panels the same crops get the days that suit them there.
     const { days } = planCrops(turns.map((t) => t.plant), open, beds.plantedAtBest ? undefined : beds.planted);
     return turns.map((zone, i) => {

@@ -1,13 +1,7 @@
+import { facing } from '../geo/rowShape';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
-import {
-  conditionsOf,
-  FAULT_ADVICE,
-  FAULT_NAMES,
-  isEast,
-  panelOffset,
-  type PanelFault,
-} from '../data/panelHealth';
+import { conditionsOf, FAULT_ADVICE, FAULT_NAMES, isEast, type PanelFault, panelPlace } from '../data/panelHealth';
 import { panelNow, rowDay } from '../data/panelNow';
 import { isSample } from '../data/siteApi';
 import { groundToLngLat } from '../geo/projection';
@@ -121,6 +115,8 @@ function PanelPicker({ count, value, onChange }: { count: number; value: number;
   );
 }
 
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
 /** The crop that grows below a panel. */
 function cropBelow(layout: SiteLayout, x: number, z: number): string {
   const zone = layout.zones.find((c) =>
@@ -136,7 +132,8 @@ export function PanelDetails({ row, panel, frame }: { row: PanelRow; panel: numb
   const selectEntity = usePlatformStore((s) => s.selectEntity);
   const { site } = layout;
   const washed = running.washed.includes(row.id);
-  const off = running.off.includes(row.id);
+  const part = !!running.parts[row.id]?.includes(Math.floor((panel - 1) / 2));
+  const off = running.off.includes(row.id) || part;
   const wet = running.wet.includes(row.id);
   const list = conditionsOf(site.id, row, washed);
   const n = Math.min(panel, row.moduleCount);
@@ -144,8 +141,7 @@ export function PanelDetails({ row, panel, frame }: { row: PanelRow; panel: numb
   const now = panelNow(frame.time, layout, running, row.id, n);
   const { date } = siteClock(frame.time, site.timeZone);
   const today = rowDay(date, layout, running)[row.id] * (row.ratedKw / row.moduleCount) * health * (off ? 0 : 1 - (running.dust[row.id] ?? 0));
-  const { dx, dz } = panelOffset(row, n, layout.tracker.width);
-  const at = { x: row.center.x + dx, z: row.center.z + dz };
+  const at = panelPlace(row, n, layout.tracker.width);
   const place = groundToLngLat(at, site.origin);
   const tilt = frame.rowTiltDeg[row.id] ?? 0;
   const choose = (p: number) => selectEntity('panel', row.id, p);
@@ -154,7 +150,7 @@ export function PanelDetails({ row, panel, frame }: { row: PanelRow; panel: numb
     <>
       <PanelPicker count={row.moduleCount} value={n} onChange={choose} />
       <PanelGrid siteId={site.id} row={row} washed={washed} chosen={n} onChoose={choose} />
-      {off && <p className="text-alert">{wet ? 'This row is being washed, so it is off.' : 'This row is turned off on the Control page.'}</p>}
+      {off && <p className="text-alert">{wet ? 'This row is being washed, so it is off.' : part ? 'This panel is in an area that you turned off.' : 'This row is turned off on the Control page.'}</p>}
       <StatusLine status={fault === 'none' ? 'nominal' : fault === 'off' ? 'offline' : 'warning'}>
         {FAULT_ADVICE[fault]}
       </StatusLine>
@@ -167,8 +163,8 @@ export function PanelDetails({ row, panel, frame }: { row: PanelRow; panel: numb
           ['Sunlight on the glass', `${Math.round(now.light)} W/m²`],
           ['Glass in the shade', `${Math.round(now.shade * 100)}%`],
           ['Glass temperature', `${now.glassTemp.toFixed(0)} °C`],
-          ['Tilt', Math.abs(tilt) < 1 ? 'Flat' : `${Math.abs(tilt).toFixed(0)}° to the ${tilt > 0 ? 'east' : 'west'}`],
-          ['Side of the row', isEast(n) ? 'East' : 'West'],
+          ['Tilt', Math.abs(tilt) < 1 ? 'Flat' : `${Math.abs(tilt).toFixed(0)}° to the ${facing(row.turn, tilt)}`],
+          ['Side of the row', capital(facing(row.turn, isEast(n) ? 1 : -1))],
           ['Growing below', cropBelow(layout, at.x, at.z)],
           ['Position', `${place.lat.toFixed(5)}, ${place.lng.toFixed(5)}`],
         ]}

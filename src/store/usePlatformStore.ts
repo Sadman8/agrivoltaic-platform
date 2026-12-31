@@ -27,6 +27,7 @@ import type {
   EntityType,
   FieldSettings,
   FieldSpec,
+  FreeArea,
   LayerVisibility,
   PanelChoice,
   Prices,
@@ -40,7 +41,7 @@ import type {
   ViewMode,
 } from '../types/platform';
 
-export type Tool = Page | 'layout' | 'money' | 'compare' | 'crops' | 'parts';
+export type Tool = Page | 'design' | 'layout' | 'money' | 'compare' | 'crops' | 'parts';
 
 /** These open as a whole page instead of beside the field. */
 export type Page = 'earth' | 'control' | 'pests' | 'water' | 'power' | 'work' | 'offer' | 'customers' | 'report' | 'research';
@@ -99,6 +100,8 @@ export interface PlatformState {
    * with the same key, such as dragging a slider, are undone in one go.
    */
   setRows: (rows: RowSetup[] | null, key?: string) => void;
+  /** Puts rows in the field, and the places that stay free of them. */
+  setPlaces: (rows: RowSetup[], free: FreeArea[]) => void;
   /** Puts other panels on every row; nothing means the usual ones. */
   setPanel: (panel: PanelChoice | undefined, key?: string) => void;
   setRowProblem: (problem: string | null) => void;
@@ -200,8 +203,8 @@ function entering(s: PlatformState, id: string, fields: FieldSpec[]): Partial<Pl
 /** What the open field's own design is now; parts that were never changed are left out. */
 function designNow(s: PlatformState): Design {
   const spec = s.fields.find((f) => f.id === s.layout.site.id);
-  const { rows, plantingDays, laterCrops, panel } = spec ?? s.sampleDesigns[s.layout.site.id] ?? {};
-  return { rows, plantingDays, laterCrops, panel };
+  const { rows, plantingDays, laterCrops, panel, free } = spec ?? s.sampleDesigns[s.layout.site.id] ?? {};
+  return { rows, plantingDays, laterCrops, panel, free };
 }
 
 /** True once the rows are no longer the even lines the field started with. */
@@ -319,6 +322,7 @@ export const usePlatformStore = create<PlatformState>((set, get) => {
       }),
     setRows: (rows, key) =>
       set((s) => changing(s, { ...designNow(s), rows: rows ?? undefined }, key)),
+    setPlaces: (rows, free) => set((s) => changing(s, { ...designNow(s), rows, free: free.length ? free : undefined })),
     setPanel: (panel, key) => set((s) => changing(s, { ...designNow(s), panel }, key)),
     setRowProblem: (rowProblem) => {
       if (get().rowProblem !== rowProblem) set({ rowProblem });

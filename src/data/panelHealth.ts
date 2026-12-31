@@ -1,4 +1,5 @@
-import type { PanelRow, Running } from '../types/platform';
+import { toGround, toRowAxes } from '../geo/rowShape';
+import type { GroundPoint, PanelRow, Running } from '../types/platform';
 import { BAY_LENGTH, MODEL_WIDTH } from './panels';
 import { hash01 } from './weather';
 
@@ -88,8 +89,10 @@ export function gainOf(siteId: string, row: PanelRow, running: Running | null): 
   if (!running) return 1;
   if (running.off.includes(row.id)) return 0;
   const dust = 1 - (running.dust[row.id] ?? 0);
-  if (!running.washed.includes(row.id) || !hasDirt(siteId, row)) return dust;
-  const sum = conditionsOf(siteId, row, true).reduce((s, p) => s + p.health, 0);
+  const part = running.parts[row.id];
+  const washed = running.washed.includes(row.id) && hasDirt(siteId, row);
+  if (!washed && !part) return dust;
+  const sum = conditionsOf(siteId, row, washed).reduce((s, p, i) => s + (part?.includes(Math.floor(i / 2)) ? 0 : p.health), 0);
   return (dust * sum) / (row.health * row.moduleCount);
 }
 
@@ -99,6 +102,18 @@ export const isEast = (panel: number): boolean => panel % 2 === 0;
 export function panelAt(row: Pick<PanelRow, 'bays'>, dx: number, dz: number): number {
   const bay = Math.floor(dz / BAY_LENGTH + row.bays / 2);
   return Math.max(0, Math.min(row.bays - 1, bay)) * 2 + (dx >= 0 ? 2 : 1);
+}
+
+/** Where the middle of a panel is on the ground. */
+export function panelPlace(row: PanelRow, panel: number, width: number): GroundPoint {
+  const { dx, dz } = panelOffset(row, panel, width);
+  return toGround(row.center, row.turn, dx, dz);
+}
+
+/** The panel of a row that is above a point on the ground, or the nearest one. */
+export function panelNear(row: PanelRow, at: GroundPoint): number {
+  const { u, v } = toRowAxes(row.center, row.turn, at.x, at.z);
+  return panelAt(row, u, v);
 }
 
 /** Where the middle of a panel is, measured from the middle of its row while that lies flat. */

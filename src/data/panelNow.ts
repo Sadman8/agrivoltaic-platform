@@ -37,10 +37,10 @@ export function panelNow(
   const beside = first ? Math.min(1, share * 2) : Math.max(0, share * 2 - 1);
   const houses = rowSkylines(site.around, rows)?.[i] ?? [];
   const shade = 1 - (1 - beside) * (1 - hiddenShare(houses, sun));
-  const { watts, glassTemp, perKw } = onGlass(sun, light, temp, angles[i], 1 - shade, meanSky(houses), backShare(layout, i));
+  const { watts, glassTemp, perKw } = onGlass(sun, light, temp, angles[i], 1 - shade, meanSky(houses), backShare(layout, i), rows[i].turn);
   const original = field.rows.find((r) => r.id === rowId)!;
   const { health } = conditionsOf(site.id, original, running?.washed.includes(rowId))[panel - 1];
-  const kept = running?.off.includes(rowId) ? 0 : 1 - (running?.dust[rowId] ?? 0);
+  const kept = running?.off.includes(rowId) || running?.parts[rowId]?.includes(Math.floor((panel - 1) / 2)) ? 0 : 1 - (running?.dust[rowId] ?? 0);
   return { watts: kept * ((perKw * original.ratedKw) / original.moduleCount) * 1000 * health, light: watts, shade, glassTemp };
 }
 

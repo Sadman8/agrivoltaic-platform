@@ -1,13 +1,15 @@
 import type { CropKind, CropZone, Design, PanelChoice, PanelRow, Real, RowSetup, SiteLayout, WholeDesign } from '../types/platform';
 import { spotOf } from './cropLight';
 import { planCrops } from './growthModel';
-import { placeProblem, setupOf, toRow, usualHealth } from './panels';
+import { aroundFree, placeProblem, setupOf, toRow, usualHealth } from './panels';
 import { trackerParts } from './panelTypes';
 import { clearedFor } from './surroundings';
 
 /** Puts a person's own rows and planting days, and what is real, into a field as it was laid out. */
 export function withDesign(plain: SiteLayout, design: Design, { climate, around }: Real = {}): SiteLayout {
-  const base = withPanel(plain, design.panel);
+  const { free } = design;
+  const whole = withPanel(plain, design.panel);
+  const base = free?.length ? { ...whole, site: { ...whole.site, free } } : whole;
   const layout: SiteLayout = {
     ...base,
     site: {
@@ -15,7 +17,7 @@ export function withDesign(plain: SiteLayout, design: Design, { climate, around 
       ...(climate && { climate }),
       ...(around && { around: clearedFor(around, base.site) }),
     },
-    rows: design.rows ? standingRows(base, design.rows) : base.rows,
+    rows: design.rows ? standingRows(base, design.rows) : free?.length ? standingRows(base, aroundFree(base.rows.map(setupOf), base)) : base.rows,
   };
   return { ...layout, zones: plantZones(layout, design.plantingDays, design.laterCrops) };
 }
@@ -79,5 +81,6 @@ export function designOf(layout: SiteLayout): WholeDesign {
     plantingDays: plantingDaysOf(layout),
     laterCrops: laterCropsOf(layout),
     panel: layout.tracker.panel,
+    free: layout.site.free,
   };
 }

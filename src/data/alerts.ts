@@ -1,6 +1,21 @@
 import { formatClock, siteClock } from '../geo/sunPosition';
 import type { EntityType, SiteLayout } from '../types/platform';
-import { ACTS, holdOf, holdText, levelSaid, OWN_SENSORS, pumpBlock, saltLimit, saltSaid, soilsAt, ruleText, turns, unheard, type Controls } from './control';
+import {
+  ACTS,
+  type Controls,
+  holdOf,
+  holdText,
+  levelSaid,
+  OWN_SENSORS,
+  pumpBlock,
+  ruleText,
+  saltLimit,
+  saltSaid,
+  sameTurn,
+  soilsAt,
+  turns,
+  unheard,
+} from './control';
 import { spotOf } from './cropLight';
 import { CROPS } from './crops';
 import { daysOf, strongWind, type Forecast } from './forecast';
@@ -190,7 +205,7 @@ export function alertsOf(layout: SiteLayout, c: Controls, forecast: Forecast | n
         help: flat ? 'The panels cannot turn or already lie flat.' : 'Lay the panels flat before it comes.',
       });
     } else if (c.hold !== null && !c.stopped) {
-      list.push({ id: 'hold', level: 'later', title: `All turning panels ${holdText(c.hold)}`, help: 'No strong wind is coming, so let them follow the sun again for more power.' });
+      list.push({ id: 'hold', level: 'later', title: `All turning panels ${holdText(c.hold, sameTurn(layout.rows.filter(turns)))}`, help: 'No strong wind is coming, so let them follow the sun again for more power.' });
     }
     const wet = days.slice(0, 3).find((d) => d.rain >= HEAVY_RAIN);
     if (wet) list.push({ id: 'rain', level: 'soon', title: `Heavy rain on ${dayName(wet.date)}: ${Math.round(wet.rain)} mm`, help: 'Clear the drains and skip the watering times.' });
@@ -203,7 +218,7 @@ export function alertsOf(layout: SiteLayout, c: Controls, forecast: Forecast | n
       list.push({ id: `pest ${threat.id}`, level: 'soon', title: `Weather for ${threat.name.toLowerCase()} ${day.date === today ? 'today' : `on ${dayName(day.date)}`}`, help: `Check the ${names([...new Set(crops)])}. ${threat.look}`, page: 'pests' });
     }
   } else if (c.hold !== null && !c.stopped) {
-    list.push({ id: 'hold', level: 'later', title: `All turning panels ${holdText(c.hold)}`, help: 'Let them follow the sun again when the wind is gone.' });
+    list.push({ id: 'hold', level: 'later', title: `All turning panels ${holdText(c.hold, sameTurn(layout.rows.filter(turns)))}`, help: 'Let them follow the sun again when the wind is gone.' });
   }
   // Washing takes care of dirty panels, and a sensor that is off cannot fail.
   const still = lastingAlerts(layout).filter(({ id, at }) => !at || (id.startsWith('dirty') ? !c.washed[at.id] : !(id.startsWith('sensor') && off(at.id))));

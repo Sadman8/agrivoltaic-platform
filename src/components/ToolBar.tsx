@@ -1,4 +1,4 @@
-import { Banknote, BookOpen, Bug, Columns2, Droplets, Earth, FileText, HandCoins, LayoutGrid, ListChecks, Package, PlugZap, Redo2, Route, SlidersHorizontal, Sprout, Undo2, Users, type LucideIcon } from 'lucide-react';
+import { Banknote, BookOpen, Bug, Columns2, Droplets, Earth, FileText, HandCoins, LayoutGrid, ListChecks, Package, PencilRuler, PlugZap, Redo2, Route, SlidersHorizontal, Sprout, Undo2, Users, type LucideIcon } from 'lucide-react';
 import { useEffect } from 'react';
 import { startTour } from './Tour';
 import { useAlerts } from '../store/useControlStore';
@@ -11,6 +11,7 @@ const TOOLS: { tool: Tool; label: string; Icon: LucideIcon }[] = [
   { tool: 'water', label: 'Water', Icon: Droplets },
   { tool: 'power', label: 'Own power', Icon: PlugZap },
   { tool: 'work', label: 'Work list', Icon: ListChecks },
+  { tool: 'design', label: 'Design', Icon: PencilRuler },
   { tool: 'layout', label: 'Best layout', Icon: LayoutGrid },
   { tool: 'crops', label: 'Best crops', Icon: Sprout },
   { tool: 'money', label: 'Money', Icon: Banknote },

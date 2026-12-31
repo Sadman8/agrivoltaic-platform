@@ -1,42 +1,45 @@
 import { siteClock, siteTimeToIso } from '../geo/sunPosition';
 import type { SiteLayout } from '../types/platform';
 import {
+  type Act,
   autoPumpBlock,
   clock,
+  type Controls,
   DAY,
   dustMean,
+  type Goal,
+  GOAL_NAMES,
   holdOf,
   holdText,
   HOUR,
   isDark,
   isEvent,
+  levelSaid,
+  type Limit,
+  type LogEntry,
   minutesText,
+  type Mode,
   MODES,
   OWN_SENSORS,
   pumpBlock,
   rowsText,
+  type Rule,
+  ruleText,
+  saltSaid,
+  sameTurn,
+  type SensorValues,
   settled,
   shareOn,
   soilMean,
   soilsAt,
   turns,
+  unheard,
+  type Visit,
   WASH_MINUTES,
   washBlock,
-  WETTER,
-  ruleText,
-  type Act,
-  type Controls,
-  type Limit,
-  type LogEntry,
-  type Mode,
-  type Rule,
-  type SensorValues,
-  type Visit,
-  type WaterTime,
-  levelSaid,
-  saltSaid,
-  unheard,
   waterNow,
+  type WaterTime,
+  WETTER,
 } from './control';
 import { MOST_CAMS, type Cam } from './cameras';
 import { spotOf } from './cropLight';
@@ -50,7 +53,7 @@ import { airTemperature } from './weather';
 
 type Settings = Pick<
   Controls,
-  | 'pumpMinutes' | 'timesPaused' | 'autoWater' | 'saltStop' | 'floodAt' | 'autoFlat' | 'windLimit' | 'first' | 'reserve'
+  | 'pumpMinutes' | 'timesPaused' | 'autoWater' | 'saltStop' | 'floodAt' | 'autoFlat' | 'windLimit' | 'order' | 'farmOff' | 'gridOff' | 'batteryOff' | 'reserve'
   | 'autoWash' | 'washDays' | 'washFrom' | 'washStart' | 'every' | 'lights' | 'gateNight' | 'sirenAuto' | 'watch'
   | 'fieldCam' | 'pumpCam' | 'follow' | 'trapLimit' | 'name'
 >;
@@ -61,6 +64,7 @@ export type Command =
   | { do: 'valve'; zone: string; open: boolean }
   | { do: 'hold'; hold: number | null; rows?: string[]; why?: string }
   | { do: 'solar'; on: boolean; rows?: string[] }
+  | { do: 'bays'; on: boolean; parts: Record<string, number[]> }
   | { do: 'wash'; on: true; rows?: string[] }
   | { do: 'wash'; on: false }
   | { do: 'stop' }
@@ -387,14 +391,14 @@ function held(c: Controls, hold: number | null, at: string, who: string, layout:
   const able = layout.rows.filter(turns).map((r) => r.id);
   const some = rows?.filter((id) => able.includes(id));
   if (some && !some.length) return c;
-  const text = `Panels ${holdText(hold)}${why && `: ${why}`}`;
+  const text = `Panels ${holdText(hold, sameTurn(layout.rows.filter(turns)))}${why && `: ${why}`}`;
   if (!some || some.length === able.length) {
     if (c.hold === hold && able.every((id) => holdOf(c, id) === hold)) return c;
     return noted({ ...c, hold, rowHold: {} }, at, who, text, why ? undefined : 'hold');
   }
   if (some.every((id) => holdOf(c, id) === hold)) return c;
   const rowHold = { ...c.rowHold, ...Object.fromEntries(some.map((id) => [id, hold])) };
-  return noted({ ...c, rowHold }, at, who, `${rowsText(some, layout)}: ${holdText(hold)}`, `hold ${some.join()}`);
+  return noted({ ...c, rowHold }, at, who, `${rowsText(some, layout)}: ${holdText(hold, sameTurn(layout.rows.filter((r) => some.includes(r.id))))}`, `hold ${some.join()}`);
 }
 
 function solar(c: Controls, on: boolean, at: string, who: string, layout: SiteLayout, rows?: string[]): Controls {
@@ -404,8 +408,36 @@ function solar(c: Controls, on: boolean, at: string, who: string, layout: SiteLa
   const now = c.solarOff ? all : c.rowsOff;
   const rowsOff = whole ? [] : on ? now.filter((id) => !rows.includes(id)) : [...new Set([...now, ...rows])];
   const solarOff = whole ? !on : rowsOff.length >= all.length;
-  const next = { ...movedTo(c, at, layout), solarOff, rowsOff: solarOff ? [] : rowsOff };
+  const next = { ...movedTo(c, at, layout), solarOff, rowsOff: solarOff ? [] : rowsOff, partsOff: whole ? {} : without(c.partsOff, rows) };
   return marked(noted(next, at, who, `${rowsText(rows, layout)}: solar turned ${on ? 'on' : 'off'}`), layout);
+}
+
+/** Turns pairs of panels on or off. A row whose pairs are all off is off as a whole. */
+function pairs(c: Controls, on: boolean, parts: Record<string, number[]>, at: string, who: string, layout: SiteLayout): Controls {
+  if (c.stopped && on) return c;
+  const all = layout.rows.map((r) => r.id);
+  let rowsOff = c.solarOff ? all : c.rowsOff;
+  const partsOff = { ...c.partsOff };
+  let [panels, rows] = [0, 0];
+  for (const row of layout.rows) {
+    const list = parts[row.id]?.filter((bay) => bay >= 0 && bay < row.bays);
+    if (!list?.length) continue;
+    const off = new Set(rowsOff.includes(row.id) ? Array.from({ length: row.bays }, (_, i) => i) : partsOff[row.id]);
+    for (const bay of list) {
+      if (on) off.delete(bay);
+      else off.add(bay);
+    }
+    panels += list.length * 2;
+    rows++;
+    rowsOff = rowsOff.filter((id) => id !== row.id);
+    delete partsOff[row.id];
+    if (off.size >= row.bays) rowsOff = [...rowsOff, row.id];
+    else if (off.size) partsOff[row.id] = [...off].sort((a, b) => a - b);
+  }
+  if (!rows) return c;
+  const solarOff = rowsOff.length >= all.length;
+  const next = { ...movedTo(c, at, layout), solarOff, rowsOff: solarOff ? [] : rowsOff, partsOff };
+  return marked(noted(next, at, who, `Area turned ${on ? 'on' : 'off'}: ${panels} panels in ${rows === 1 ? '1 row' : `${rows} rows`}`), layout);
 }
 
 const sounded = (c: Controls, at: string, who: string): Controls =>
@@ -413,7 +445,7 @@ const sounded = (c: Controls, at: string, who: string): Controls =>
 
 function emergency(c: Controls, at: string, who: string, layout: SiteLayout): Controls {
   let next = washEnds(pumpEnds(c, at, who, layout), at, who, layout);
-  next = { ...movedTo(next, at, layout), solarOff: true, rowsOff: [], hold: 0, rowHold: {}, siren: null, mode: null, stopped: at };
+  next = { ...movedTo(next, at, layout), solarOff: true, rowsOff: [], partsOff: {}, hold: 0, rowHold: {}, siren: null, mode: null, stopped: at };
   return marked(noted(next, at, who, 'Emergency stop: solar off, pumps off, panels flat'), layout);
 }
 
@@ -431,7 +463,7 @@ function moded(c: Controls, mode: Mode, at: string, who: string, layout: SiteLay
   switch (mode) {
     case 'normal':
       next = { ...all(next, null), timesPaused: false };
-      if (next.solarOff || next.rowsOff.length) next = solar(next, true, at, who, layout);
+      if (next.solarOff || next.rowsOff.length || Object.keys(next.partsOff).length) next = solar(next, true, at, who, layout);
       break;
     case 'storm':
       next = { ...quiet(all(next, 0)), ...lock };
@@ -461,7 +493,7 @@ const PARTS_OF_MODE: (keyof Settings)[] = ['timesPaused', 'autoWater', 'autoFlat
 /* Commands */
 
 const onOff = (what: string) => (v: unknown) => `${what} turned ${v ? 'on' : 'off'}`;
-const FIRST = { farm: 'the farm', battery: 'the battery', sell: 'the grid' };
+const offOn = (what: string) => (v: unknown) => `${what} turned ${v ? 'off' : 'on'}`;
 
 const SETTINGS: Record<keyof Settings, ((v: never) => string) | null> = {
   pumpMinutes: (v: number) => `Pump now stops by itself after ${minutesText(v)}`,
@@ -471,7 +503,10 @@ const SETTINGS: Record<keyof Settings, ((v: never) => string) | null> = {
   floodAt: (v: number) => `Flood warning set to ${v} cm of water`,
   autoFlat: onOff('Lying flat by itself in strong wind'),
   windLimit: (v: number) => `Strong wind set to ${v} km/h`,
-  first: (v: Controls['first']) => `Solar power now goes to ${FIRST[v]} first`,
+  order: (v: Goal[]) => `Solar power now goes to: ${v.map((g) => GOAL_NAMES[g].toLowerCase()).join(', ')}`,
+  farmOff: offOn('Power for the farm'),
+  gridOff: (v: boolean) => (v ? 'Cut off from the grid' : 'Joined to the grid again'),
+  batteryOff: offOn('Battery'),
   reserve: (v: number) => `Battery is kept at ${v}% or more`,
   autoWash: (v: Controls['autoWash']) => ({ off: 'Washing by itself turned off', days: 'Washing on set days turned on', dust: 'Washing when dusty turned on' })[v],
   washDays: () => 'Washing days changed',
@@ -514,6 +549,8 @@ function carried(c: Controls, command: Command, now: string, layout: SiteLayout)
       return own(held(c, command.hold, now, command.why ? 'Wind watch' : who, layout, command.rows, command.why));
     case 'solar':
       return own(solar(c, command.on, now, who, layout, command.rows));
+    case 'bays':
+      return own(pairs(c, command.on, command.parts, now, who, layout));
     case 'wash':
       return command.on ? washStarts(c, now, who, layout, command.rows) : washEnds(c, now, who, layout);
     case 'stop':

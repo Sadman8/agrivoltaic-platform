@@ -1,11 +1,14 @@
+import { FREE_COLORS } from '../data/freeAreas';
+import { designView, drawEnds, drawMoves, drawStarts, dropGroup, pickRow, pullTo, useDesignStore } from '../store/useDesignStore';
 import type { Feature, FeatureCollection, Geometry } from 'geojson';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { useEffect, useRef } from 'react';
-import { panelAt, panelOffset } from '../data/panelHealth';
-import { BAY_LENGTH } from '../data/panels';
+import { panelNear, panelPlace } from '../data/panelHealth';
+import { BAY_LENGTH, slabOf } from '../data/panels';
 import { dragRow } from '../data/rowEdits';
+import { slabCorners, toGround } from '../geo/rowShape';
 import { groundToLngLat, lngLatToGround, rectToRing, spanToZoom, zoomToSpan } from '../geo/projection';
 import { dailyLight } from '../geo/shadeModel';
 import { borderOf } from '../geo/shapes';
@@ -61,18 +64,46 @@ function mapPieces(layout: SiteLayout) {
     return feature({ type: 'Polygon', coordinates: [rectToRing(rect, origin)] }, properties);
   }
 
-  function rowRect({ center: c, length }: PanelRow, pad = 0): GroundRect {
-    const { width } = layout.tracker;
-    return {
-      minX: c.x - width / 2 - pad,
-      maxX: c.x + width / 2 + pad,
-      minZ: c.z - length / 2 - pad,
-      maxZ: c.z + length / 2 + pad,
-    };
+  function shapeFeature(shape: GroundPoint[], properties: Record<string, unknown> = {}): Feature {
+    return feature({ type: 'Polygon', coordinates: [[...shape, shape[0]].map(lngLat)] }, properties);
   }
 
+  const rowShape = (row: PanelRow, pad = 0) => slabCorners(row, layout.tracker.width, pad);
+
   const rowFeatures = () =>
-    collection(layout.rows.map((r) => rectFeature(rowRect(r), { id: r.id })));
+    collection(layout.rows.map((r) => shapeFeature(rowShape(r), { id: r.id })));
+
+  const freeFeatures = () =>
+    collection((layout.site.free ?? []).map((f) => shapeFeature(f.shape, { color: FREE_COLORS[f.kind], strong: f.kind === 'open' ? 0.35 : 0.95 })));
+
+  /** The area of the design tool, its chosen panels, and where they would go. */
+  function designFeatures(view: ReturnType<typeof designView>): FeatureCollection {
+    if (!view) return collection([]);
+    const { width } = layout.tracker;
+    const list: Feature[] = [];
+    if (view.area && view.area.length > 1) {
+      const line = view.closed ? [...view.area, view.area[0]] : view.area;
+      if (view.closed && view.area.length > 2) list.push(shapeFeature(view.area, { color: COLORS.select, strong: 0.15 }));
+      list.push(feature({ type: 'LineString', coordinates: line.map(lngLat) }, { color: COLORS.select, strong: 0, edge: true }));
+    }
+    if (view.ghost) {
+      for (const r of view.ghost.rows) list.push(shapeFeature(slabCorners(slabOf(r), width), { color: view.ghost.wrong[r.id] ? '#e03a2c' : '#2fae58', strong: 0.7, edge: true }));
+    } else {
+      for (const row of layout.rows) {
+        // Pairs that follow each other are one piece.
+        let from = -1;
+        const mine = new Set(view.picked[row.id]);
+        for (let b = 0; b <= row.bays; b++) {
+          if (mine.has(b) && from < 0) from = b;
+          if (mine.has(b) || from < 0) continue;
+          const center = toGround(row.center, row.turn, 0, ((from + b) / 2 - row.bays / 2) * BAY_LENGTH);
+          list.push(shapeFeature(slabCorners({ center, length: (b - from) * BAY_LENGTH, turn: row.turn }, width), { color: COLORS.select, strong: 0.6 }));
+          from = -1;
+        }
+      }
+    }
+    return collection(list);
+  }
 
   function zoneFeatures(s: PlatformState): FeatureCollection {
     return collection(
@@ -102,12 +133,10 @@ function mapPieces(layout: SiteLayout) {
     if (type === 'panel') {
       const row = layout.rows.find((r) => r.id === id);
       if (!row) return collection([]);
-      const list = [rectFeature(rowRect(row, 0.4))];
+      const list = [shapeFeature(rowShape(row, 0.4))];
       if (panel) {
-        const { dx, dz } = panelOffset(row, Math.min(panel, row.moduleCount), layout.tracker.width);
-        const [x, z] = [row.center.x + dx, row.center.z + dz];
-        const [w, l] = [layout.tracker.width / 4, BAY_LENGTH / 2];
-        list.push(rectFeature({ minX: x - w, maxX: x + w, minZ: z - l, maxZ: z + l }));
+        const center = panelPlace(row, Math.min(panel, row.moduleCount), layout.tracker.width);
+        list.push(shapeFeature(slabCorners({ center, length: BAY_LENGTH, turn: row.turn }, layout.tracker.width / 2)));
       }
       return collection(list);
     }
@@ -163,7 +192,9 @@ function mapPieces(layout: SiteLayout) {
         road: geojson(collection([rectFeature(road)])),
         zones: geojson(zoneFeatures(s)),
         light: { type: 'image', url: lightPicture(s.activeDateTime), coordinates: corners(boundary) },
+        free: geojson(freeFeatures()),
         rows: geojson(rowFeatures()),
+        chosen: geojson(collection([])),
         sensors: geojson(sensorFeatures(s)),
         selection: geojson(selectionFeatures(s.selectedEntity)),
       },
@@ -197,6 +228,12 @@ function mapPieces(layout: SiteLayout) {
           paint: { 'line-color': COLORS.boundary, 'line-width': 2, 'line-dasharray': [3, 2] },
         },
         {
+          id: 'free',
+          type: 'fill',
+          source: 'free',
+          paint: { 'fill-color': ['get', 'color'], 'fill-opacity': ['get', 'strong'], 'fill-outline-color': '#ffffff' },
+        },
+        {
           id: 'rows',
           type: 'fill',
           source: 'rows',
@@ -205,6 +242,19 @@ function mapPieces(layout: SiteLayout) {
             'fill-outline-color': COLORS.panelEdge,
             'fill-opacity': 0.88,
           },
+        },
+        {
+          id: 'chosen',
+          type: 'fill',
+          source: 'chosen',
+          paint: { 'fill-color': ['get', 'color'], 'fill-opacity': ['get', 'strong'] },
+        },
+        {
+          id: 'chosen-edge',
+          type: 'line',
+          source: 'chosen',
+          filter: ['==', ['get', 'edge'], true],
+          paint: { 'line-color': ['get', 'color'], 'line-width': 3 },
         },
         {
           id: 'selection',
@@ -227,7 +277,7 @@ function mapPieces(layout: SiteLayout) {
     };
   }
 
-  return { buildStyle, countryside, rowFeatures, zoneFeatures, sensorFeatures, selectionFeatures, lightPicture };
+  return { buildStyle, countryside, freeFeatures, designFeatures, rowFeatures, zoneFeatures, sensorFeatures, selectionFeatures, lightPicture };
 }
 
 const PICK_ORDER: [string, EntityType][] = [
@@ -306,23 +356,45 @@ export default function Map2DView() {
       }
       return null;
     };
+    const designing = () => store.getState().tool === 'design';
+    let drew = false;
     map.on('click', (e) => {
+      if (drew) {
+        drew = false;
+        return;
+      }
       const hit = pick(e.point);
+      if (designing()) {
+        if (hit?.type === 'panel') pickRow(hit.id);
+        return;
+      }
       const row = hit?.type === 'panel' && store.getState().layout.rows.find((r) => r.id === hit.id);
       const at = lngLatToGround(e.lngLat, origin);
-      const panel = row ? panelAt(row, at.x - row.center.x, at.z - row.center.z) : undefined;
+      const panel = row ? panelNear(row, at) : undefined;
       if (hit) store.getState().selectEntity(hit.type, hit.id, panel);
       else store.getState().clearSelection();
     });
 
     /** The selected row follows the pointer while it is held. */
-    let held: { id: string; from: GroundPoint; start: GroundPoint } | null = null;
+    let held: { id: string; from: GroundPoint; start: GroundPoint; as?: 'line' | 'group' } | null = null;
     const groundOf = (e: { lngLat: maplibregl.LngLat }) => lngLatToGround(e.lngLat, origin);
     const isChosen = (hit: ReturnType<typeof pick>) => {
       const { type, id } = store.getState().selectedEntity;
       return hit?.type === 'panel' && type === 'panel' && hit.id === id;
     };
     const grab = (e: maplibregl.MapMouseEvent | maplibregl.MapTouchEvent) => {
+      drew = false;
+      const start = groundOf(e);
+      if (designing()) {
+        const { drawing, picked } = useDesignStore.getState();
+        const under = drawing ? null : pick(e.point);
+        const as = drawing ? 'line' : under?.type === 'panel' && picked[under.id] ? 'group' : null;
+        if (!as) return;
+        e.preventDefault();
+        held = { id: '', from: start, start, as };
+        if (as === 'line') drawStarts(start);
+        return;
+      }
       const hit = pick(e.point);
       const row = isChosen(hit) && store.getState().layout.rows.find((r) => r.id === hit!.id);
       if (!row) return;
@@ -334,11 +406,18 @@ export default function Map2DView() {
     const pull = (e: maplibregl.MapMouseEvent | maplibregl.MapTouchEvent) => {
       if (!held) return;
       const at = groundOf(e);
-      dragRow(held.id, held.from, at.x - held.start.x, at.z - held.start.z);
+      if (held.as === 'line') drawMoves(at);
+      else if (held.as === 'group') pullTo(at.x - held.start.x, at.z - held.start.z);
+      else dragRow(held.id, held.from, at.x - held.start.x, at.z - held.start.z);
     };
     const letGo = () => {
-      if (held) map.getCanvas().style.cursor = '';
+      const was = held;
       held = null;
+      if (was) map.getCanvas().style.cursor = '';
+      if (was?.as === 'line') {
+        drew = true;
+        drawEnds();
+      } else if (was?.as === 'group') dropGroup();
     };
     map.on('mousedown', grab);
     map.on('touchstart', (e) => {
@@ -349,6 +428,11 @@ export default function Map2DView() {
       if (held) pull(e);
       else {
         const hit = pick(e.point);
+        if (designing()) {
+          const { drawing, picked } = useDesignStore.getState();
+          map.getCanvas().style.cursor = drawing ? 'crosshair' : hit?.type !== 'panel' ? '' : picked[hit.id] ? 'grab' : 'pointer';
+          return;
+        }
         map.getCanvas().style.cursor = isChosen(hit) ? 'grab' : hit ? 'pointer' : '';
       }
     });
@@ -409,17 +493,21 @@ export default function Map2DView() {
 
     let unsubscribe = () => {};
     map.on('load', () => {
+      const design = () => setData('chosen', pieces.designFeatures(designView(useDesignStore.getState(), designing(), store.getState().layout)));
+      const undrawn = useDesignStore.subscribe(design);
       pieces = mapPieces(store.getState().layout);
       applyLayers(store.getState());
       applyReadings(store.getState());
       applyLight(store.getState());
+      setData('free', pieces.freeFeatures());
+      design();
       setData('rows', pieces.rowFeatures());
       setData('selection', pieces.selectionFeatures(store.getState().selectedEntity));
       if (store.getState().layout.site.around !== layout.site.around) {
         (map.getSource('countryside') as maplibregl.ImageSource).updateImage(pieces.countryside());
       }
 
-      unsubscribe = store.subscribe((now, before) => {
+      const unseen = store.subscribe((now, before) => {
         // A different field gets a new map; this one is about to go.
         if (now.revision !== revision) return;
         if (now.layout !== before.layout) {
@@ -429,7 +517,9 @@ export default function Map2DView() {
           if (now.layout.site.around !== before.layout.site.around) {
             (map.getSource('countryside') as maplibregl.ImageSource).updateImage(pieces.countryside());
           }
+          setData('free', pieces.freeFeatures());
           setData('rows', pieces.rowFeatures());
+          design();
           setData('selection', pieces.selectionFeatures(now.selectedEntity));
           applyLight(now);
         }
@@ -449,8 +539,13 @@ export default function Map2DView() {
             map.easeTo({ ...cameraFor({ ...spot, bearing: map.getBearing() }), duration: 1200 });
           }
         }
+        if (now.tool !== before.tool) design();
         if (now.viewMode !== before.viewMode) onModeChange(now.viewMode);
       });
+      unsubscribe = () => {
+        unseen();
+        undrawn();
+      };
     });
 
     /** The whole field, clear of the layers panel on wide screens. */

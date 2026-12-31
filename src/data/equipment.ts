@@ -1,3 +1,4 @@
+import { toGround } from '../geo/rowShape';
 import { panelOffset } from './panelHealth';
 import { middleOf } from '../maps/layerSync';
 import type { CropZone, GroundPoint, PanelRow, SiteLayout } from '../types/platform';
@@ -74,12 +75,18 @@ export function pointAlong(points: Spot[], metres: number): Spot {
 
 const sideOf = (z: number) => (z < 0 ? -1 : 1);
 
-function cableOf({ center, height, length, id }: PanelRow, i: number, cabin: Spot): Cable {
+/** The end of a row that is nearer to the track, and that much further out. */
+function nearEnd({ center, turn, length }: PanelRow, aside = 0, out = 0): GroundPoint {
+  const [a, b] = [-1, 1].map((s) => toGround(center, turn, aside, s * (length / 2 + out)));
+  return Math.abs(a.z) < Math.abs(b.z) ? a : b;
+}
+
+function cableOf(row: PanelRow, i: number, cabin: Spot): Cable {
+  const { center, height, id } = row;
   const side = sideOf(center.z);
-  const end = center.z - (side * length) / 2;
+  const { x, z: end } = nearEnd(row, 0.12);
   const trench = side * (CABLES + (i % 14) * APART);
   const into = cabin.x - 1 + (i % 14) * APART * 2 + (side < 0 ? 1.1 : 0);
-  const x = center.x + 0.12;
   return {
     row: id,
     points: [
@@ -142,7 +149,10 @@ export function equipmentOf(layout: SiteLayout): Equipment {
     [OWN_SENSORS.pressure]: { ...at(pump.x - 2.35, 0.35, pump.z - 0.6), turn: 0 },
     [OWN_SENSORS.power]: { ...at(cabin.x + 5.12, 1.55, cabin.z + 0.4), turn: 90 },
   };
-  if (row) own[OWN_SENSORS.dust] = { ...at(row.center.x, row.height, row.center.z - (sideOf(row.center.z) * (row.length + 1)) / 2), turn: 0 };
+  if (row) {
+    const end = nearEnd(row, 0, 0.5);
+    own[OWN_SENSORS.dust] = { ...at(end.x, row.height, end.z), turn: 0 };
+  }
   const equipment: Equipment = {
     cabin, battery, box, transformer, pole, tank, pump,
     cables: layout.rows.map((r, i) => cableOf(r, i, cabin)),
@@ -162,6 +172,6 @@ export function equipmentOf(layout: SiteLayout): Equipment {
 /** Where a panel of a row is, on its glass. */
 export function panelSpot(row: PanelRow, share: number, width: number): Spot {
   const n = Math.max(1, Math.min(row.moduleCount, Math.round(share * row.moduleCount)));
-  const { dz } = panelOffset(row, n, width);
-  return at(row.center.x, row.height, row.center.z + dz);
+  const place = toGround(row.center, row.turn, 0, panelOffset(row, n, width).dz);
+  return at(place.x, row.height, place.z);
 }

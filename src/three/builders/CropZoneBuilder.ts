@@ -1,9 +1,11 @@
+import { takesCrops } from '../../data/freeAreas';
+import { toGround } from '../../geo/rowShape';
 import * as THREE from 'three';
 import { CROPS } from '../../data/crops';
 import { turnsOf } from '../../data/turns';
 import { seededRandom } from '../../maps/groundPainter';
 import { COLORS } from '../../maps/layerSync';
-import { borderOf, rectsTouch } from '../../geo/shapes';
+import { borderOf, isInside, rectsTouch } from '../../geo/shapes';
 import type {
   CropKind,
   CropZone,
@@ -402,11 +404,15 @@ export class CropZoneBuilder {
 
   /** Nothing is planted where a post or a sensor stands. */
   private clearPosts(): void {
-    const { rows, sensors } = this.layout;
+    const { rows, sensors, site } = this.layout;
     const spots: [x: number, z: number, reach: number][] = sensors.map(({ position: p }) => [p.x, p.z, 0.62]);
-    for (const { center, bays } of rows) {
-      for (const along of postOffsets(bays)) spots.push([center.x, center.z + along, 0.4]);
+    for (const { center, bays, turn } of rows) {
+      for (const along of postOffsets(bays)) {
+        const at = toGround(center, turn, 0, along);
+        spots.push([at.x, at.z, 0.4]);
+      }
     }
+    const lost = (site.free ?? []).filter(takesCrops).map((f) => f.shape);
     for (const entry of this.zones) {
       const { zone, canes, fullSize, blocked } = entry;
       const near = spots.filter(([x, z]) =>
@@ -416,7 +422,7 @@ export class CropZoneBuilder {
       for (let i = 0; i < blocked.length; i++) {
         const x = fullSize[i * 16 + 12];
         const z = fullSize[i * 16 + 14];
-        const now = near.some(([sx, sz, r]) => (x - sx) ** 2 + (z - sz) ** 2 < r * r) ? 1 : 0;
+        const now = near.some(([sx, sz, r]) => (x - sx) ** 2 + (z - sz) ** 2 < r * r) || lost.some((shape) => isInside(shape, x, z)) ? 1 : 0;
         if (now === blocked[i]) continue;
         blocked[i] = now;
         changed = true;

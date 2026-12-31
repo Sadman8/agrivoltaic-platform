@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { create } from 'zustand';
 import { alertsOf, type Alert } from '../data/alerts';
-import { holdOf, newControls, runningOf, turns, type Controls } from '../data/control';
+import { type Controls, holdOf, newControls, offAfter, runningOf, turns } from '../data/control';
 import { apply, caughtUp, nextFound, ruled, type Command } from '../data/controlDo';
 import { readControls, writeControls } from '../data/controlKeep';
 import { forgetDiary } from '../data/diary';
@@ -19,7 +19,7 @@ import { hasPin, needsOwner, PIN_MINUTES, pinFits, removePin, savePin } from '..
 import { chargeAt, roomOf, type PowerSetup } from '../data/powerFlow';
 import { pumpSetup } from '../data/water';
 import type { SiteLayout } from '../types/platform';
-import { forgetKept, keptOf } from './useKept';
+import { forgetKept, keepFor, keptOf } from './useKept';
 import { usePlatformStore } from './usePlatformStore';
 
 export type ControlTab = 'overview' | 'sensors' | 'solar' | 'water' | 'cleaning' | 'cameras' | 'wiring' | 'troubles' | 'guard' | 'rules' | 'history';
@@ -95,12 +95,18 @@ function charged(c: Controls, now: string, layout: SiteLayout): Controls {
   return roomOf(setup) ? { ...c, charge: { at: now, kwh: chargeAt(now, c, layout, setup) } } : c;
 }
 
+/** Inverters need a grid or a battery to follow. Without both they stop, and start again by themselves. */
+function followed(c: Controls, layout: SiteLayout): Controls {
+  const still = c.gridOff && (c.batteryOff || !roomOf(setupOf(layout.site.id)));
+  return still === c.still ? c : { ...c, still };
+}
+
 function run(command: Command): void {
   const layout = field();
   const now = new Date().toISOString();
   setState({ now });
   const before = charged(controlsOf(getState().controls, layout), now, layout);
-  keep(layout.site.id, apply(before, command, now, layout, forecastOf(layout)));
+  keep(layout.site.id, followed(apply(before, command, now, layout, forecastOf(layout)), layout));
 }
 
 const locked = () => getState().pinned && Date.now() > getState().openUntil;
@@ -138,6 +144,20 @@ export async function setPin(pin: string | null): Promise<boolean> {
   return true;
 }
 
+/** Puts a battery in the field, or takes it away with 0. A new one starts half full. */
+export function setBattery(kwh: number): void {
+  const layout = field();
+  const { id } = layout.site;
+  const now = new Date().toISOString();
+  const before = charged(controlsOf(getState().controls, layout), now, layout);
+  const had = roomOf(setupOf(id));
+  keepFor('power', id, powerUse, (use) => ({ ...use, battery: kwh }));
+  const room = roomOf(setupOf(id));
+  const kept = had && before.charge ? Math.min(room, before.charge.kwh) : room / 2;
+  setState({ now });
+  keep(id, followed({ ...before, batteryOff: false, charge: room ? { at: now, kwh: kept } : null }, layout));
+}
+
 /** Starts to keep count of the battery, once someone looks at it. */
 export function watchBattery(): void {
   const layout = field();
@@ -171,7 +191,7 @@ function tick(): void {
   const forecast = forecastOf(layout);
   const saved = getState().controls[id];
   if (saved) {
-    const next = ruled(caughtUp(saved, now, layout, forecast), now, layout, forecast);
+    const next = followed(ruled(caughtUp(saved, now, layout, forecast), now, layout, forecast), layout);
     if (next !== saved) keep(id, next);
   }
   showRunning();
@@ -209,6 +229,11 @@ export function runControls(): () => void {
   });
   const stop = usePlatformStore.subscribe((s, before) => {
     if (s.revision === before.revision) {
+      if (s.layout.rows !== before.layout.rows) {
+        const saved = getState().controls[s.layout.site.id];
+        const next = saved && offAfter(saved, before.layout, s.layout);
+        if (next && next !== saved) keep(s.layout.site.id, next);
+      }
       if (s.layout !== before.layout) showRunning();
       return;
     }
